@@ -67,6 +67,23 @@ class WaveLinkPort(Protocol):
         mix_id: str,
     ) -> Future[ChannelMixState]: ...
 
+    @abstractmethod
+    def set_channel_mix_level(
+        self,
+        channel_id: str,
+        mix_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[ChannelMixState]: ...
+
+    @abstractmethod
+    def adjust_channel_mix_level(
+        self,
+        channel_id: str,
+        mix_id: str,
+        adjustment: float,
+    ) -> Future[ChannelMixState]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class ActionDependencies:

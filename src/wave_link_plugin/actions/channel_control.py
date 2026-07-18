@@ -29,6 +29,8 @@ from .channel_control_models import (
     CHANNELS_MESSAGE_CODEC,
     GET_CHANNELS_REQUEST_CODEC,
     ChannelControlSettings,
+    ChannelControlStyle,
+    ChannelControlType,
     ChannelOption,
     ChannelsMessage,
     MixOption,
@@ -185,6 +187,7 @@ def _render_channel_mix_image(
     mix_name: str | None,
     level: float,
     is_muted: bool,
+    percentage_text: str | None = None,
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
@@ -220,7 +223,8 @@ def _render_channel_mix_image(
                 ' preserveAspectRatio="xMidYMid meet"/>\n'
             )
 
-    percentage = int(max(0.0, min(1.0, level)) * 100 + 0.5)
+    if percentage_text is None:
+        percentage_text = f"{int(max(0.0, min(1.0, level)) * 100 + 0.5)}%"
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
         ' xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128"'
@@ -230,7 +234,8 @@ def _render_channel_mix_image(
         ' stroke-width="8"/>\n'
         f"{channel_icon}{mix_icon}"
         f'  <text x="106" y="107" fill="{detail_color}" font-family="Arial, sans-serif"'
-        f' font-size="20" font-weight="700" text-anchor="end">{percentage}%</text>\n'
+        f' font-size="20" font-weight="700" text-anchor="end">'
+        f"{escape(percentage_text)}</text>\n"
         "</svg>\n"
     )
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
@@ -239,7 +244,7 @@ def _render_channel_mix_image(
 
 @register_action("com.nekit678.wave-link.channel-control")
 class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
-    """Toggle and display one Wave Link channel's mute state within a mix."""
+    """Control and display one Wave Link channel's state within a mix."""
 
     settings_codec = CHANNEL_CONTROL_SETTINGS_CODEC
 
@@ -269,7 +274,12 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             wave_link.remove_channel_listener(self._on_channels_changed)
 
     def on_key_down(self, _event: KeyDownEvent) -> None:
-        self._toggle_mute()
+        if self.settings.control_type is ChannelControlType.SET:
+            self._set_level()
+        elif self.settings.control_type is ChannelControlType.ADJUST:
+            self._adjust_level()
+        else:
+            self._toggle_mute()
 
     def on_dial_down(self, _event: DialDownEvent) -> None:
         self._toggle_mute()
@@ -297,21 +307,58 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
 
     def _toggle_mute(self) -> None:
+        selection = self._operation_selection()
+        if selection is None:
+            return
+        wave_link, channel, channel_mix = selection
+        self._watch(
+            wave_link.toggle_channel_mix_mute(channel.id, channel_mix.id),
+            "toggle channel mix mute",
+        )
+
+    def _set_level(self) -> None:
+        selection = self._operation_selection()
+        if selection is None:
+            return
+        wave_link, channel, channel_mix = selection
+        self._watch(
+            wave_link.set_channel_mix_level(
+                channel.id,
+                channel_mix.id,
+                self.settings.set_level,
+                self.settings.fade_seconds,
+            ),
+            "set channel mix level",
+        )
+
+    def _adjust_level(self) -> None:
+        selection = self._operation_selection()
+        if selection is None:
+            return
+        wave_link, channel, channel_mix = selection
+        self._watch(
+            wave_link.adjust_channel_mix_level(
+                channel.id,
+                channel_mix.id,
+                self.settings.adjustment,
+            ),
+            "adjust channel mix level",
+        )
+
+    def _operation_selection(
+        self,
+    ) -> tuple[WaveLinkPort, ChannelState, ChannelMixState] | None:
         wave_link = self._wave_link
         if wave_link is None:
             self.show_alert()
-            return
+            return None
 
         channel, channel_mix = self._resolve_selection(wave_link.channels)
         if channel is None or channel_mix is None:
             self.show_alert()
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
-            return
-
-        self._watch(
-            wave_link.toggle_channel_mix_mute(channel.id, channel_mix.id),
-            "toggle channel mix mute",
-        )
+            return None
+        return wave_link, channel, channel_mix
 
     def _on_channels_changed(self, channels: tuple[ChannelState, ...]) -> None:
         if self._wave_link is None:
@@ -323,7 +370,18 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if channel is None:
             self.set_title("")
             self.set_state(1)
-            self._set_key_image(_render_channel_mix_image(None, None, None, None, None, 0.0, True))
+            self._set_key_image(
+                _render_channel_mix_image(
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    0.0,
+                    True,
+                    self._configured_percentage_text(),
+                )
+            )
             self._send_channels_to_property_inspector(channels)
             return
 
@@ -339,6 +397,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     None,
                     0.0,
                     True,
+                    self._configured_percentage_text(),
                 )
             )
         else:
@@ -352,9 +411,20 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     channel_mix.name,
                     channel_mix.level,
                     channel_mix.is_muted,
+                    self._configured_percentage_text(),
                 )
             )
         self._send_channels_to_property_inspector(channels)
+
+    def _configured_percentage_text(self) -> str | None:
+        if self.settings.control_type is ChannelControlType.SET:
+            return f"{self.settings.set_level * 100:g}%"
+        if (
+            self.settings.control_type is ChannelControlType.ADJUST
+            and self.settings.style is ChannelControlStyle.STATIC
+        ):
+            return f"{self.settings.adjustment * 100:g}%"
+        return None
 
     def _resolve_selection(
         self,

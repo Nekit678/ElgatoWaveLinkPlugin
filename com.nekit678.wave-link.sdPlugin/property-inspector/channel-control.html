@@ -29,8 +29,12 @@
         font-size: 13px;
       }
 
-      select {
+      select,
+      input[type="range"] {
         width: 100%;
+      }
+
+      select {
         padding: 7px 9px;
         color: inherit;
         border: 1px solid #555;
@@ -42,14 +46,57 @@
         color: #999;
       }
 
-      .type-value {
-        padding: 8px 10px;
-        color: #fff;
+      .segmented-control {
+        display: flex;
+        overflow: hidden;
+        border-radius: 4px;
+        background: #3a3a3a;
+      }
+
+      .segmented-control input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .segmented-control label {
+        flex: 1;
+        padding: 8px 6px;
         text-align: center;
-        border: 2px solid #008cff;
-        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      .segmented-control input:checked + label {
+        color: #fff;
         background: #087dea;
-        box-shadow: 0 0 0 1px #111;
+      }
+
+      .segmented-control input:focus-visible + label,
+      select:focus-visible,
+      input[type="range"]:focus-visible {
+        outline: 2px solid #008cff;
+        outline-offset: -2px;
+      }
+
+      .range-control {
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr) 42px;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        font-size: 12px;
+      }
+
+      .range-control > :first-child {
+        text-align: right;
+      }
+
+      .range-control > :last-child {
+        text-align: left;
+      }
+
+      [hidden] {
+        display: none !important;
       }
 
       #status {
@@ -74,7 +121,45 @@
     </div>
     <div class="field">
       <span class="field-name">Type:</span>
-      <div class="type-value">Mute</div>
+      <div class="segmented-control" role="radiogroup" aria-label="Control type">
+        <input id="type-mute" type="radio" name="type" value="mute" checked>
+        <label for="type-mute">Mute</label>
+        <input id="type-set" type="radio" name="type" value="set">
+        <label for="type-set">Set</label>
+        <input id="type-adjust" type="radio" name="type" value="adjust">
+        <label for="type-adjust">Adjust</label>
+      </div>
+    </div>
+    <div id="set-field" class="field" hidden>
+      <label for="set-level">Set:</label>
+      <div class="range-control">
+        <span>0%</span>
+        <input id="set-level" type="range" min="0" max="100" step="1" value="100">
+        <output id="set-value" for="set-level">100%</output>
+      </div>
+    </div>
+    <div id="fading-field" class="field" hidden>
+      <label for="fading">Fading:</label>
+      <div class="range-control">
+        <output id="fading-value" for="fading">Off</output>
+        <input id="fading" type="range" min="0" max="5" step="0.1" value="0">
+        <span>5s</span>
+      </div>
+    </div>
+    <div id="adjust-field" class="field" hidden>
+      <label for="adjust">Adjust:</label>
+      <div class="range-control">
+        <span>-10%</span>
+        <input id="adjust" type="range" min="-10" max="10" step="1" value="1">
+        <span>10%</span>
+      </div>
+    </div>
+    <div id="style-field" class="field" hidden>
+      <label for="style">Style:</label>
+      <select id="style">
+        <option value="static">Static</option>
+        <option value="dynamic">Dynamic</option>
+      </select>
     </div>
     <div id="status">Start Wave Link to load channels.</div>
     <script src="mirabox-sdk.js"></script>

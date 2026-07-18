@@ -43,16 +43,24 @@ class ManifestTests(unittest.TestCase):
                 self.assertIsInstance(relative_path, str)
                 self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
 
-    def test_channel_control_property_inspector_supports_mix_mute(self) -> None:
+    def test_channel_control_property_inspector_supports_mute_set_and_adjust(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
         html = (inspector_directory / "channel-control.html").read_text(encoding="utf-8")
         javascript = (inspector_directory / "channel-control.js").read_text(encoding="utf-8")
 
         self.assertIn('id="channel"', html)
         self.assertIn('id="mix"', html)
-        self.assertIn('class="type-value">Mute</div>', html)
+        self.assertIn('value="mute"', html)
+        self.assertIn('value="set"', html)
+        self.assertIn('value="adjust"', html)
+        self.assertIn('id="set-level"', html)
+        self.assertIn('id="fading"', html)
+        self.assertIn('id="style"', html)
         self.assertIn('mixSelect.addEventListener("change"', javascript)
         self.assertIn("settings.mixId", javascript)
+        self.assertIn("settings.type", javascript)
+        self.assertIn("settings.set", javascript)
+        self.assertIn("settings.adjust", javascript)
 
     def test_property_inspector_uses_shared_mirabox_client(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"

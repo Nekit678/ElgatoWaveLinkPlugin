@@ -9,6 +9,8 @@ from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.actions.channel_control_models import (
     CHANNEL_CONTROL_SETTINGS_CODEC,
     ChannelControlSettings,
+    ChannelControlStyle,
+    ChannelControlType,
 )
 from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
 from wave_link_plugin.mirabox_sdk import (
@@ -16,6 +18,7 @@ from wave_link_plugin.mirabox_sdk import (
     Coordinates,
     DialDownEvent,
     DidReceiveSettingsEvent,
+    JsonCodecDecodeError,
     JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
@@ -54,6 +57,8 @@ class FakeWaveLinkService:
         self.channels = channels
         self.listeners: set[Any] = set()
         self.toggled_pairs: list[tuple[str, str]] = []
+        self.set_pairs: list[tuple[str, str, float, float]] = []
+        self.adjusted_pairs: list[tuple[str, str, float]] = []
         self.toggle_error: Exception | None = None
 
     def start(self) -> None:
@@ -83,10 +88,93 @@ class FakeWaveLinkService:
         channel_mix = next(item for item in channel.mixes if item.id == mix_id)
         return completed_future(channel_mix)
 
+    def set_channel_mix_level(
+        self,
+        channel_id: str,
+        mix_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[ChannelMixState]:
+        self.set_pairs.append((channel_id, mix_id, level, fade_seconds))
+        if self.toggle_error is not None:
+            return completed_future(error=self.toggle_error)
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        channel_mix = next(item for item in channel.mixes if item.id == mix_id)
+        return completed_future(channel_mix)
+
+    def adjust_channel_mix_level(
+        self,
+        channel_id: str,
+        mix_id: str,
+        adjustment: float,
+    ) -> Future[ChannelMixState]:
+        self.adjusted_pairs.append((channel_id, mix_id, adjustment))
+        if self.toggle_error is not None:
+            return completed_future(error=self.toggle_error)
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        channel_mix = next(item for item in channel.mixes if item.id == mix_id)
+        return completed_future(channel_mix)
+
     def publish(self, channels: tuple[ChannelState, ...]) -> None:
         self.channels = channels
         for listener in tuple(self.listeners):
             listener(channels)
+
+
+class ChannelControlSettingsCodecTests(unittest.TestCase):
+    def test_decodes_and_encodes_all_control_modes(self) -> None:
+        wire_settings = {
+            "channelId": "music",
+            "mixId": "monitor",
+            "type": "adjust",
+            "set": 0.4,
+            "fading": 2.5,
+            "adjust": -0.05,
+            "style": "dynamic",
+            "other": "value",
+        }
+
+        settings = CHANNEL_CONTROL_SETTINGS_CODEC.decode(wire_settings)
+
+        self.assertEqual(
+            settings,
+            ChannelControlSettings(
+                channel_id="music",
+                mix_id="monitor",
+                control_type=ChannelControlType.ADJUST,
+                set_level=0.4,
+                fade_seconds=2.5,
+                adjustment=-0.05,
+                style=ChannelControlStyle.DYNAMIC,
+                extra={"other": "value"},
+            ),
+        )
+        self.assertEqual(CHANNEL_CONTROL_SETTINGS_CODEC.encode(settings), wire_settings)
+
+    def test_legacy_settings_default_to_mute(self) -> None:
+        settings = CHANNEL_CONTROL_SETTINGS_CODEC.decode({"channelId": "music", "mixId": "monitor"})
+
+        self.assertEqual(settings.control_type, ChannelControlType.MUTE)
+        self.assertEqual(settings.set_level, 1.0)
+        self.assertEqual(settings.fade_seconds, 0.0)
+        self.assertEqual(settings.adjustment, 0.01)
+        self.assertEqual(settings.style, ChannelControlStyle.STATIC)
+
+    def test_rejects_invalid_control_settings_at_the_wire_boundary(self) -> None:
+        invalid_settings = (
+            ({"type": "volume"}, ("type",)),
+            ({"set": True}, ("set",)),
+            ({"set": 1.1}, ("set",)),
+            ({"fading": -0.1}, ("fading",)),
+            ({"adjust": 0.11}, ("adjust",)),
+            ({"style": "meter"}, ("style",)),
+        )
+
+        for wire_settings, expected_path in invalid_settings:
+            with self.subTest(settings=wire_settings):
+                with self.assertRaises(JsonCodecDecodeError) as raised:
+                    CHANNEL_CONTROL_SETTINGS_CODEC.decode(wire_settings)
+                self.assertEqual(raised.exception.path, expected_path)
 
 
 class ChannelControlActionTests(unittest.TestCase):
@@ -257,6 +345,77 @@ class ChannelControlActionTests(unittest.TestCase):
             self.wave_link.toggled_pairs,
             [("microphone", "monitor"), ("microphone", "monitor")],
         )
+
+    def test_set_key_sets_configured_level_with_fading(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "set",
+                "set": 0.35,
+                "fading": 1.5,
+            }
+        )
+        action.on_will_appear(self.will_appear_event())
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(
+            self.wave_link.set_pairs,
+            [("microphone", "monitor", 0.35, 1.5)],
+        )
+        self.assertIn(">35%</text>", self.rendered_image())
+
+    def test_adjust_key_changes_level_by_configured_amount(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "adjust",
+                "adjust": -0.1,
+                "style": "static",
+            }
+        )
+        action.on_will_appear(self.will_appear_event())
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(
+            self.wave_link.adjusted_pairs,
+            [("microphone", "monitor", -0.1)],
+        )
+        self.assertIn(">-10%</text>", self.rendered_image())
+
+    def test_dynamic_adjust_style_displays_current_level(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "adjust",
+                "adjust": 0.01,
+                "style": "dynamic",
+            }
+        )
+
+        action.on_will_appear(self.will_appear_event())
+
+        self.assertIn(">75%</text>", self.rendered_image())
+
+    def test_dial_press_keeps_mute_behavior_for_set_key(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "set",
+                "set": 0.35,
+            }
+        )
+        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+
+        action.on_dial_down(self.dial_down_event())
+
+        self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
+        self.assertEqual(self.wave_link.set_pairs, [])
 
     def test_channel_event_updates_pair_mute_and_level(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})

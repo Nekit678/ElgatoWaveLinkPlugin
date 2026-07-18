@@ -4,14 +4,32 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+from enum import StrEnum
+from math import isfinite
 
 from ..mirabox_sdk import JsonCodecDecodeError, JsonObject
+
+
+class ChannelControlType(StrEnum):
+    MUTE = "mute"
+    SET = "set"
+    ADJUST = "adjust"
+
+
+class ChannelControlStyle(StrEnum):
+    STATIC = "static"
+    DYNAMIC = "dynamic"
 
 
 @dataclass(frozen=True, slots=True)
 class ChannelControlSettings:
     channel_id: str | None = None
     mix_id: str | None = None
+    control_type: ChannelControlType = ChannelControlType.MUTE
+    set_level: float = 1.0
+    fade_seconds: float = 0.0
+    adjustment: float = 0.01
+    style: ChannelControlStyle = ChannelControlStyle.STATIC
     extra: JsonObject = field(default_factory=dict)
 
 
@@ -49,6 +67,55 @@ def _optional_string(value: JsonObject, key: str) -> str | None:
     return field
 
 
+def _number(
+    value: JsonObject,
+    key: str,
+    default: float,
+    minimum: float,
+    maximum: float,
+) -> float:
+    if key not in value:
+        return default
+    field = value[key]
+    if isinstance(field, bool) or not isinstance(field, (int, float)):
+        raise JsonCodecDecodeError("expected number", path=(key,))
+    number = float(field)
+    if not isfinite(number):
+        raise JsonCodecDecodeError("expected finite number", path=(key,))
+    if number < minimum or number > maximum:
+        raise JsonCodecDecodeError(
+            f"expected number from {minimum:g} to {maximum:g}",
+            path=(key,),
+        )
+    return number
+
+
+def _control_type(value: JsonObject) -> ChannelControlType:
+    raw_type = _optional_string(value, "type")
+    if raw_type is None:
+        return ChannelControlType.MUTE
+    try:
+        return ChannelControlType(raw_type)
+    except ValueError as exc:
+        raise JsonCodecDecodeError(
+            "expected 'mute', 'set', or 'adjust'",
+            path=("type",),
+        ) from exc
+
+
+def _style(value: JsonObject) -> ChannelControlStyle:
+    raw_style = _optional_string(value, "style")
+    if raw_style is None:
+        return ChannelControlStyle.STATIC
+    try:
+        return ChannelControlStyle(raw_style)
+    except ValueError as exc:
+        raise JsonCodecDecodeError(
+            "expected 'static' or 'dynamic'",
+            path=("style",),
+        ) from exc
+
+
 def _required_string(value: JsonObject, key: str, path: tuple[str | int, ...] = ()) -> str:
     if key not in value:
         raise JsonCodecDecodeError("required field is missing", path=(*path, key))
@@ -62,11 +129,16 @@ def _required_string(value: JsonObject, key: str, path: tuple[str | int, ...] = 
 class ChannelControlSettingsCodec:
     def decode(self, value: JsonObject) -> ChannelControlSettings:
         extra = deepcopy(value)
-        extra.pop("channelId", None)
-        extra.pop("mixId", None)
+        for key in ("channelId", "mixId", "type", "set", "fading", "adjust", "style"):
+            extra.pop(key, None)
         return ChannelControlSettings(
             channel_id=_optional_string(value, "channelId"),
             mix_id=_optional_string(value, "mixId"),
+            control_type=_control_type(value),
+            set_level=_number(value, "set", 1.0, 0.0, 1.0),
+            fade_seconds=_number(value, "fading", 0.0, 0.0, 5.0),
+            adjustment=_number(value, "adjust", 0.01, -0.1, 0.1),
+            style=_style(value),
             extra=extra,
         )
 
@@ -80,6 +152,11 @@ class ChannelControlSettingsCodec:
             result.pop("mixId", None)
         else:
             result["mixId"] = value.mix_id
+        result["type"] = value.control_type.value
+        result["set"] = value.set_level
+        result["fading"] = value.fade_seconds
+        result["adjust"] = value.adjustment
+        result["style"] = value.style.value
         return result
 
 

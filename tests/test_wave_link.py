@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 from typing import Any
+from unittest.mock import AsyncMock, call, patch
 
 from wavelink_adapter import Channel, ChannelMix, ConnectionState, ImageInfo, Mix
 
@@ -47,6 +48,7 @@ class FakeWaveLinkClient:
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
         self.mix_mute_calls: list[tuple[str, str, bool]] = []
+        self.mix_level_calls: list[tuple[str, str, float]] = []
         self.close_calls = 0
 
     def on_typed(self, method: str, handler: Any) -> None:
@@ -87,6 +89,17 @@ class FakeWaveLinkClient:
         channel = next(channel for channel in self.channels if channel.id == channel_id)
         channel_mix = next(item for item in channel.mixes or () if item.identifier == mix_id)
         channel_mix.is_muted = muted
+
+    async def set_channel_mix_level(
+        self,
+        channel_id: str,
+        mix_id: str,
+        level: float,
+    ) -> None:
+        self.mix_level_calls.append((channel_id, mix_id, level))
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        channel_mix = next(item for item in channel.mixes or () if item.identifier == mix_id)
+        channel_mix.level = level
 
 
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -139,6 +152,52 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertEqual(snapshots[-1][0].mixes[0], second)
+
+    async def test_set_channel_mix_level_publishes_exact_level(self) -> None:
+        snapshots: list[tuple[ChannelState, ...]] = []
+        self.service.add_channel_listener(snapshots.append)
+
+        state = await self.service._set_channel_mix_level("microphone", "monitor", 0.25, 0.0)
+
+        self.assertEqual(state.level, 0.25)
+        self.assertEqual(
+            self.client.mix_level_calls,
+            [("microphone", "monitor", 0.25)],
+        )
+        self.assertEqual(snapshots[-1][0].mixes[0], state)
+
+    async def test_set_channel_mix_level_fades_through_intermediate_levels(self) -> None:
+        sleep = AsyncMock()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", sleep):
+            state = await self.service._set_channel_mix_level(
+                "microphone",
+                "monitor",
+                0.45,
+                0.2,
+            )
+
+        self.assertEqual(
+            self.client.mix_level_calls,
+            [
+                ("microphone", "monitor", 0.6),
+                ("microphone", "monitor", 0.45),
+            ],
+        )
+        self.assertEqual(sleep.await_args_list, [call(0.1), call(0.1)])
+        self.assertEqual(state.level, 0.45)
+
+    async def test_adjust_channel_mix_level_uses_fresh_state_and_clamps_result(self) -> None:
+        channel_mix = self.client.channels[0].mixes[0]
+        channel_mix.level = 0.98
+
+        state = await self.service._adjust_channel_mix_level("microphone", "monitor", 0.1)
+
+        self.assertEqual(state.level, 1.0)
+        self.assertEqual(
+            self.client.mix_level_calls,
+            [("microphone", "monitor", 1.0)],
+        )
 
     async def test_unknown_channel_is_rejected_without_setter_call(self) -> None:
         with self.assertRaisesRegex(LookupError, "missing"):
