@@ -19,6 +19,7 @@ htmlcov/
 # Build artifacts
 build/
 dist/
+/release/
 *.exe
 
 # Runtime files

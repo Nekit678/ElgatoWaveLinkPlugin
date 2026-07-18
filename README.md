@@ -53,6 +53,25 @@ Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
 После первого добавления плагина перезапустите Stream Dock. Страница отладки
 доступна по адресу `http://localhost:23519/`.
 
+## Автоматические сборки и релизы
+
+GitHub Actions проверяет и собирает Windows-плагин при каждом push в `main` и
+для каждого pull request. ZIP-архив можно скачать из раздела Artifacts
+соответствующего workflow run; срок хранения CI-артефакта — 14 дней.
+
+Для постоянной публикации создайте тег, совпадающий с версией в
+`pyproject.toml`, `manifest.json` и `wave_link_plugin.__version__`:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Workflow соберёт Windows `.exe`, добавит его в `.sdPlugin`, создаст архив
+`WaveLink-0.1.0-windows-x64.zip`, рассчитает SHA-256 и приложит оба файла к
+GitHub Release. Если версия тега не совпадает с конфигурацией проекта, сборка
+завершится ошибкой до публикации.
+
 ## Структура
 
 ```text
@@ -60,5 +79,7 @@ com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
 src/wave_link_plugin/             Python-пакет
 src/wave_link_plugin/actions/     реализации actions
 tests/                            автоматические проверки
+scripts/                          упаковка релиза и служебные сценарии
+.github/workflows/                CI и публикация GitHub Releases
 build.spec                        конфигурация PyInstaller
 ```
