@@ -4,10 +4,14 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from wave_link_plugin.__main__ import main
+from wave_link_plugin.contracts import StreamDockListener
 from wave_link_plugin.plugin import Plugin
 
 
 class PluginActionLifecycleTests(unittest.TestCase):
+    def test_declares_stream_dock_listener_contract(self) -> None:
+        self.assertIn(StreamDockListener, Plugin.__mro__)
+
     @patch("wave_link_plugin.plugin.create_action")
     def test_will_appear_initializes_created_action(self, create_action: Mock) -> None:
         action = Mock()

@@ -6,12 +6,12 @@ from typing import Any
 
 import websocket
 
-from .contracts import StreamDockListener
+from .contracts import StreamDockConnection, StreamDockListener
 
 logger = logging.getLogger(__name__)
 
 
-class WebSocketStreamDockConnection:
+class WebSocketStreamDockConnection(StreamDockConnection):
     """Translate between Stream Dock WebSocket frames and plugin messages."""
 
     def __init__(self, port: int) -> None:

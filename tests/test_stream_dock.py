@@ -4,10 +4,14 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
+from wave_link_plugin.contracts import StreamDockConnection
 from wave_link_plugin.stream_dock import WebSocketStreamDockConnection
 
 
 class WebSocketStreamDockConnectionTests(unittest.TestCase):
+    def test_declares_stream_dock_contract(self) -> None:
+        self.assertIn(StreamDockConnection, WebSocketStreamDockConnection.__mro__)
+
     @patch("wave_link_plugin.stream_dock.websocket.WebSocketApp")
     def test_translates_messages_across_websocket_boundary(self, app_factory: Mock) -> None:
         web_socket = app_factory.return_value

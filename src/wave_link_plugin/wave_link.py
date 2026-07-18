@@ -9,14 +9,14 @@ from typing import Any, TypeVar
 
 from wavelink_adapter import Channel, ConnectionState, WaveLinkClient, WaveLinkEvent
 
-from .contracts import ChannelListener, ChannelState
+from .contracts import ChannelListener, ChannelState, WaveLinkPort
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
 
-class WaveLinkService:
+class WaveLinkService(WaveLinkPort):
     """Runs one asynchronous Wave Link client for the plugin lifetime."""
 
     def __init__(

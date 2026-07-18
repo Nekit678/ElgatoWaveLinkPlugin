@@ -6,7 +6,12 @@ from typing import Any
 from . import actions as _actions  # noqa: F401
 from .action import Action
 from .action_registry import create_action
-from .contracts import ActionDependencies, StreamDockConnection, WaveLinkPort
+from .contracts import (
+    ActionDependencies,
+    StreamDockConnection,
+    StreamDockListener,
+    WaveLinkPort,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +35,7 @@ _GLOBAL_EVENTS = {
 }
 
 
-class Plugin:
+class Plugin(StreamDockListener):
     """Coordinate plugin lifecycle and dispatch Stream Dock events to actions."""
 
     def __init__(

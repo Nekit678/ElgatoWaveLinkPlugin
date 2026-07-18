@@ -6,7 +6,7 @@ from typing import Any
 
 from wavelink_adapter import Channel, ConnectionState
 
-from wave_link_plugin.contracts import ChannelState
+from wave_link_plugin.contracts import ChannelState, WaveLinkPort
 from wave_link_plugin.wave_link import WaveLinkService
 
 
@@ -48,6 +48,9 @@ class FakeWaveLinkClient:
 
 
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
+    def test_declares_wave_link_contract(self) -> None:
+        self.assertIn(WaveLinkPort, WaveLinkService.__mro__)
+
     async def asyncSetUp(self) -> None:
         self.client = FakeWaveLinkClient()
         self.service = WaveLinkService(
