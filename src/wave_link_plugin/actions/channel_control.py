@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 from concurrent.futures import CancelledError, Future
+from html import escape
 from typing import Any
 
 from ..action import Action
@@ -9,6 +12,90 @@ from ..action_registry import register_action
 from ..contracts import ActionDependencies, ChannelState
 
 logger = logging.getLogger(__name__)
+
+_MAX_CHANNEL_IMAGE_BYTES = 512 * 1024
+_UNMUTED_BORDER = "#7A7D82"
+_MUTED_BORDER = "#FF3C4E"
+
+
+def _image_media_type(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    if data.startswith(b"\x00\x00\x01\x00"):
+        return "image/x-icon"
+    return None
+
+
+def _channel_image_data_uri(image: str | None) -> str | None:
+    if not isinstance(image, str) or not image.strip():
+        return None
+
+    encoded = image.strip()
+    if encoded.startswith("data:"):
+        try:
+            header, encoded = encoded.split(",", 1)
+        except ValueError:
+            return None
+        if not header.lower().endswith(";base64"):
+            return None
+
+    encoded = "".join(encoded.split())
+    if len(encoded) > (_MAX_CHANNEL_IMAGE_BYTES * 4 // 3) + 4:
+        return None
+
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not decoded or len(decoded) > _MAX_CHANNEL_IMAGE_BYTES:
+        return None
+
+    media_type = _image_media_type(decoded)
+    if media_type is None:
+        return None
+    return f"data:{media_type};base64,{encoded}"
+
+
+def _render_channel_image(image: str | None, is_muted: bool) -> str:
+    image_uri = _channel_image_data_uri(image)
+    if image_uri is None:
+        status_mark = (
+            '  <path d="M78 44L98 68M98 44L78 68" stroke="#E8EAED"'
+            ' stroke-width="7" stroke-linecap="round"/>\n'
+            if is_muted
+            else (
+                '  <path d="M78 43C86 51 86 62 78 70" stroke="#E8EAED"'
+                ' stroke-width="6" stroke-linecap="round"/>\n'
+                '  <path d="M89 34C102 47 102 66 89 79" stroke="#E8EAED"'
+                ' stroke-width="6" stroke-linecap="round"/>\n'
+            )
+        )
+        icon = f'  <path d="M34 45H49L68 30V82L49 67H34V45Z" fill="#E8EAED"/>\n{status_mark}'
+    else:
+        icon = (
+            f'  <image href="{escape(image_uri, quote=True)}" x="27" y="18" width="74" '
+            'height="70" preserveAspectRatio="xMidYMid meet"/>\n'
+        )
+
+    border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"'
+        ' viewBox="0 0 128 128" fill="none">\n'
+        '  <rect x="5" y="5" width="118" height="118" rx="12"'
+        f' fill="#111318" fill-opacity="0.35" stroke="{border}"'
+        ' stroke-width="6"/>\n'
+        f"{icon}</svg>\n"
+    )
+    encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded_svg}"
 
 
 @register_action("com.nekit678.wave-link.channel-control")
@@ -86,7 +173,8 @@ class ChannelControlAction(Action):
     def _apply_channels(self, channels: tuple[ChannelState, ...]) -> None:
         if not channels:
             self.set_title("Wave Link")
-            self.set_state(0)
+            self.set_state(1)
+            self.set_image(_render_channel_image(None, True))
             self._send_channels_to_property_inspector(channels)
             return
 
@@ -105,6 +193,7 @@ class ChannelControlAction(Action):
 
         self.set_title(selected.name)
         self.set_state(int(selected.is_muted))
+        self.set_image(_render_channel_image(selected.image, selected.is_muted))
         self._send_channels_to_property_inspector(channels)
 
     def _send_channels_to_property_inspector(

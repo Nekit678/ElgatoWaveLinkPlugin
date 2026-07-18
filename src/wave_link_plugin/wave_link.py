@@ -208,6 +208,7 @@ class WaveLinkService(WaveLinkPort):
                 id=channel.id,
                 name=channel.name or channel.id,
                 is_muted=is_muted,
+                image=channel.image.img_data if channel.image is not None else None,
             )
             self._update_channel(state)
             return state
@@ -259,6 +260,7 @@ class WaveLinkService(WaveLinkPort):
             id=channel.id,
             name=channel.name or channel.id,
             is_muted=bool(channel.is_muted),
+            image=channel.image.img_data if channel.image is not None else None,
         )
 
     def _notify_listeners(self, channels: tuple[ChannelState, ...]) -> None:

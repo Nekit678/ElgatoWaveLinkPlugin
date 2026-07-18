@@ -14,6 +14,7 @@ class ChannelState:
     id: str
     name: str
     is_muted: bool
+    image: str | None = None
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]

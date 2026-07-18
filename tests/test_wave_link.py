@@ -4,17 +4,26 @@ import asyncio
 import unittest
 from typing import Any
 
-from wavelink_adapter import Channel, ConnectionState
+from wavelink_adapter import Channel, ConnectionState, ImageInfo
 
 from wave_link_plugin.contracts import ChannelState, WaveLinkPort
 from wave_link_plugin.wave_link import WaveLinkService
+
+MICROPHONE_IMAGE = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
 
 
 class FakeWaveLinkClient:
     def __init__(self) -> None:
         self.state = ConnectionState.DISCONNECTED
         self.channels = [
-            Channel(id="microphone", name="Microphone", is_muted=False),
+            Channel(
+                id="microphone",
+                name="Microphone",
+                is_muted=False,
+                image=ImageInfo(img_data=MICROPHONE_IMAGE),
+            ),
             Channel(id="music", name="Music", is_muted=True),
         ]
         self.handlers: dict[str, list[Any]] = {}
@@ -68,6 +77,8 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(first.is_muted)
         self.assertFalse(second.is_muted)
+        self.assertEqual(first.image, MICROPHONE_IMAGE)
+        self.assertEqual(second.image, MICROPHONE_IMAGE)
         self.assertEqual(
             self.client.mute_calls,
             [("microphone", True), ("microphone", False)],
