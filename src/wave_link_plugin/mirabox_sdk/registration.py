@@ -252,11 +252,6 @@ def parse_plugin_launch_arguments(
             path=("registerEvent",),
         )
     registration_info = parse_registration_info(info)
-    if registration_info.plugin.uuid != plugin_uuid:
-        raise InvalidPluginLaunchArgumentsError(
-            "must match pluginUUID",
-            path=("info", "plugin", "uuid"),
-        )
     return PluginLaunchArguments(
         port=port,
         plugin_uuid=plugin_uuid,

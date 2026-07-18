@@ -19,7 +19,6 @@ from wave_link_plugin.mirabox_sdk import (
     FunctionalJsonCodec,
     GetSettingsCommand,
     InvalidFieldError,
-    InvalidPluginLaunchArgumentsError,
     InvalidRegistrationInfoError,
     JsonCodecDecodeError,
     JsonCodecEncodeError,
@@ -175,17 +174,16 @@ class StreamDockRegistrationTests(unittest.TestCase):
         self.assertEqual(caught.exception.path, ("devices", 0, "size", "rows"))
         self.assertEqual(caught.exception.reason, "expected positive integer")
 
-    def test_rejects_plugin_uuid_mismatch(self) -> None:
-        with self.assertRaises(InvalidPluginLaunchArgumentsError) as caught:
-            parse_plugin_launch_arguments(
-                port=12345,
-                plugin_uuid="different-plugin",
-                register_event="registerPlugin",
-                info=registration_info_data(),
-            )
+    def test_keeps_runtime_and_manifest_plugin_uuids_separate(self) -> None:
+        arguments = parse_plugin_launch_arguments(
+            port=12345,
+            plugin_uuid="runtime-registration-uuid",
+            register_event="registerPlugin",
+            info=registration_info_data(),
+        )
 
-        self.assertEqual(caught.exception.path, ("info", "plugin", "uuid"))
-        self.assertEqual(caught.exception.reason, "must match pluginUUID")
+        self.assertEqual(arguments.plugin_uuid, "runtime-registration-uuid")
+        self.assertEqual(arguments.info.plugin.uuid, "plugin-uuid")
 
 
 class JsonCodecTests(unittest.TestCase):
