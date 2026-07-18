@@ -5,11 +5,19 @@ import logging
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
+from dataclasses import replace
 from typing import Any, TypeVar
 
-from wavelink_adapter import Channel, ConnectionState, WaveLinkClient, WaveLinkEvent
+from wavelink_adapter import (
+    Channel,
+    ChannelMix,
+    ConnectionState,
+    Mix,
+    WaveLinkClient,
+    WaveLinkEvent,
+)
 
-from .contracts import ChannelListener, ChannelState, WaveLinkPort
+from .contracts import ChannelListener, ChannelMixState, ChannelState, WaveLinkPort
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +45,7 @@ class WaveLinkService(WaveLinkPort):
         self._stop_requested = threading.Event()
         self._state_lock = threading.RLock()
         self._channels: dict[str, ChannelState] = {}
+        self._mixes: dict[str, Mix] = {}
         self._listeners: set[ChannelListener] = set()
 
     @property
@@ -111,6 +120,14 @@ class WaveLinkService(WaveLinkPort):
         """Invert a channel's global mute state."""
         return self._submit(self._toggle_channel_mute(channel_id))
 
+    def toggle_channel_mix_mute(
+        self,
+        channel_id: str,
+        mix_id: str,
+    ) -> Future[ChannelMixState]:
+        """Invert a channel's mute state within one mix."""
+        return self._submit(self._toggle_channel_mix_mute(channel_id, mix_id))
+
     def _submit(self, operation: Coroutine[Any, Any, _T]) -> Future[_T]:
         with self._state_lock:
             loop = self._loop
@@ -137,6 +154,8 @@ class WaveLinkService(WaveLinkPort):
         client = self._client_factory()
         client.on_typed("channelsChanged", self._on_channels_changed)
         client.on_typed("channelChanged", self._on_channel_changed)
+        client.on_typed("mixesChanged", self._on_mixes_changed)
+        client.on_typed("mixChanged", self._on_mix_changed)
 
         with self._state_lock:
             self._loop = loop
@@ -186,8 +205,9 @@ class WaveLinkService(WaveLinkPort):
 
     async def _refresh_channels(self) -> tuple[ChannelState, ...]:
         client = await self._ensure_connected()
+        mixes = await client.get_mixes()
         channels = await client.get_channels()
-        return self._replace_channels(channels)
+        return self._replace_snapshot(channels, mixes)
 
     async def _toggle_channel_mute(self, channel_id: str) -> ChannelState:
         toggle_lock = self._toggle_lock
@@ -196,21 +216,53 @@ class WaveLinkService(WaveLinkPort):
 
         async with toggle_lock:
             client = await self._ensure_connected()
+            mixes = await client.get_mixes()
             channels = await client.get_channels()
-            self._replace_channels(channels)
+            states = self._replace_snapshot(channels, mixes)
             channel = next((item for item in channels if item.id == channel_id), None)
             if channel is None:
                 raise LookupError(f"Wave Link channel not found: {channel_id}")
 
             is_muted = not bool(channel.is_muted)
             await client.set_channel_mute(channel.id, is_muted)
-            state = ChannelState(
-                id=channel.id,
-                name=channel.name or channel.id,
-                is_muted=is_muted,
-                image=channel.image.img_data if channel.image is not None else None,
-            )
+            current = next(item for item in states if item.id == channel.id)
+            state = replace(current, is_muted=is_muted)
             self._update_channel(state)
+            return state
+
+    async def _toggle_channel_mix_mute(
+        self,
+        channel_id: str,
+        mix_id: str,
+    ) -> ChannelMixState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client = await self._ensure_connected()
+            mixes = await client.get_mixes()
+            channels = await client.get_channels()
+            states = self._replace_snapshot(channels, mixes)
+            channel = next((item for item in channels if item.id == channel_id), None)
+            if channel is None:
+                raise LookupError(f"Wave Link channel not found: {channel_id}")
+
+            channel_mix = next(
+                (item for item in channel.mixes or () if item.identifier == mix_id),
+                None,
+            )
+            if channel_mix is None:
+                raise LookupError(
+                    f"Wave Link mix {mix_id} is not available for channel {channel_id}"
+                )
+
+            is_muted = not bool(channel_mix.is_muted)
+            await client.set_channel_mix_mute(channel.id, mix_id, is_muted)
+            current_channel = next(item for item in states if item.id == channel.id)
+            current_mix = next(item for item in current_channel.mixes if item.id == mix_id)
+            state = replace(current_mix, is_muted=is_muted)
+            self._update_channel_mix(channel.id, state)
             return state
 
     async def _shutdown(self) -> None:
@@ -230,6 +282,8 @@ class WaveLinkService(WaveLinkPort):
         if client is not None:
             client.off_typed("channelsChanged", self._on_channels_changed)
             client.off_typed("channelChanged", self._on_channel_changed)
+            client.off_typed("mixesChanged", self._on_mixes_changed)
+            client.off_typed("mixChanged", self._on_mix_changed)
             await client.close()
 
     def _on_channels_changed(self, event: WaveLinkEvent) -> None:
@@ -239,14 +293,60 @@ class WaveLinkService(WaveLinkPort):
     def _on_channel_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, Channel):
             return
-        self._update_channel(self._channel_state(event))
+        with self._state_lock:
+            mixes = dict(self._mixes)
+        self._update_channel(self._channel_state(event, mixes))
+
+    def _on_mixes_changed(self, event: WaveLinkEvent) -> None:
+        if isinstance(event, list) and all(isinstance(item, Mix) for item in event):
+            self._replace_mixes(event)
+
+    def _on_mix_changed(self, event: WaveLinkEvent) -> None:
+        if not isinstance(event, Mix):
+            return
+        with self._state_lock:
+            mixes = dict(self._mixes)
+        mixes[event.id] = event
+        self._replace_mixes(list(mixes.values()))
+
+    def _replace_snapshot(
+        self,
+        channels: list[Channel],
+        mixes: list[Mix],
+    ) -> tuple[ChannelState, ...]:
+        mix_map = {mix.id: mix for mix in mixes}
+        states = tuple(self._channel_state(channel, mix_map) for channel in channels)
+        with self._state_lock:
+            self._mixes = mix_map
+            self._channels = {channel.id: channel for channel in states}
+        self._notify_listeners(states)
+        return states
 
     def _replace_channels(self, channels: list[Channel]) -> tuple[ChannelState, ...]:
-        states = tuple(self._channel_state(channel) for channel in channels)
+        with self._state_lock:
+            mixes = dict(self._mixes)
+        states = tuple(self._channel_state(channel, mixes) for channel in channels)
         with self._state_lock:
             self._channels = {channel.id: channel for channel in states}
         self._notify_listeners(states)
         return states
+
+    def _replace_mixes(self, mixes: list[Mix]) -> None:
+        mix_map = {mix.id: mix for mix in mixes}
+        with self._state_lock:
+            self._mixes = mix_map
+            channels = tuple(
+                replace(
+                    channel,
+                    mixes=tuple(
+                        self._with_mix_metadata(channel_mix, mix_map)
+                        for channel_mix in channel.mixes
+                    ),
+                )
+                for channel in self._channels.values()
+            )
+            self._channels = {channel.id: channel for channel in channels}
+        self._notify_listeners(channels)
 
     def _update_channel(self, channel: ChannelState) -> None:
         with self._state_lock:
@@ -254,13 +354,65 @@ class WaveLinkService(WaveLinkPort):
             channels = tuple(self._channels.values())
         self._notify_listeners(channels)
 
+    def _update_channel_mix(self, channel_id: str, channel_mix: ChannelMixState) -> None:
+        with self._state_lock:
+            channel = self._channels.get(channel_id)
+            if channel is None:
+                return
+            updated = replace(
+                channel,
+                mixes=tuple(
+                    channel_mix if item.id == channel_mix.id else item for item in channel.mixes
+                ),
+            )
+            self._channels[channel_id] = updated
+            channels = tuple(self._channels.values())
+        self._notify_listeners(channels)
+
     @staticmethod
-    def _channel_state(channel: Channel) -> ChannelState:
+    def _channel_state(channel: Channel, mixes: dict[str, Mix]) -> ChannelState:
         return ChannelState(
             id=channel.id,
             name=channel.name or channel.id,
             is_muted=bool(channel.is_muted),
             image=channel.image.img_data if channel.image is not None else None,
+            mixes=tuple(
+                WaveLinkService._channel_mix_state(channel_mix, mixes)
+                for channel_mix in channel.mixes or ()
+            ),
+        )
+
+    @staticmethod
+    def _channel_mix_state(channel_mix: ChannelMix, mixes: dict[str, Mix]) -> ChannelMixState:
+        mix_id = channel_mix.identifier
+        mix = mixes.get(mix_id)
+        level = float(channel_mix.level) if channel_mix.level is not None else 0.0
+        if mix is None:
+            name = mix_id
+            image = None
+        else:
+            name = mix.name or mix.id
+            image = mix.image.img_data if mix.image is not None else None
+        return ChannelMixState(
+            id=mix_id,
+            name=name,
+            level=max(0.0, min(1.0, level)),
+            is_muted=bool(channel_mix.is_muted),
+            image=image,
+        )
+
+    @staticmethod
+    def _with_mix_metadata(
+        channel_mix: ChannelMixState,
+        mixes: dict[str, Mix],
+    ) -> ChannelMixState:
+        mix = mixes.get(channel_mix.id)
+        if mix is None:
+            return channel_mix
+        return replace(
+            channel_mix,
+            name=mix.name or mix.id,
+            image=mix.image.img_data if mix.image is not None else None,
         )
 
     def _notify_listeners(self, channels: tuple[ChannelState, ...]) -> None:

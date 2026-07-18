@@ -43,6 +43,17 @@ class ManifestTests(unittest.TestCase):
                 self.assertIsInstance(relative_path, str)
                 self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
 
+    def test_channel_control_property_inspector_supports_mix_mute(self) -> None:
+        inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
+        html = (inspector_directory / "channel-control.html").read_text(encoding="utf-8")
+        javascript = (inspector_directory / "channel-control.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="channel"', html)
+        self.assertIn('id="mix"', html)
+        self.assertIn('class="type-value">Mute</div>', html)
+        self.assertIn('mixSelect.addEventListener("change"', javascript)
+        self.assertIn("settings.mixId", javascript)
+
     def test_channel_control_has_unmuted_and_muted_states(self) -> None:
         action = next(
             action

@@ -8,6 +8,17 @@ from typing import Any, Protocol
 
 
 @dataclass(frozen=True, slots=True)
+class ChannelMixState:
+    """One channel's level and mute state within a Wave Link mix."""
+
+    id: str
+    name: str
+    level: float
+    is_muted: bool
+    image: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelState:
     """Channel data shared between the Wave Link adapter and actions."""
 
@@ -15,6 +26,7 @@ class ChannelState:
     name: str
     is_muted: bool
     image: str | None = None
+    mixes: tuple[ChannelMixState, ...] = ()
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
@@ -74,6 +86,13 @@ class WaveLinkPort(Protocol):
 
     @abstractmethod
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]: ...
+
+    @abstractmethod
+    def toggle_channel_mix_mute(
+        self,
+        channel_id: str,
+        mix_id: str,
+    ) -> Future[ChannelMixState]: ...
 
 
 @dataclass(frozen=True, slots=True)

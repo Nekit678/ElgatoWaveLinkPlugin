@@ -9,7 +9,7 @@ from typing import Any
 
 from ..action import Action
 from ..action_registry import register_action
-from ..contracts import ActionDependencies, ChannelState
+from ..contracts import ActionDependencies, ChannelMixState, ChannelState
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ def _image_media_type(data: bytes) -> str | None:
     return None
 
 
-def _channel_image_data_uri(image: str | None) -> str | None:
+def _image_data_uri(image: str | None) -> str | None:
     if not isinstance(image, str) or not image.strip():
         return None
 
@@ -64,28 +64,44 @@ def _channel_image_data_uri(image: str | None) -> str | None:
     return f"data:{media_type};base64,{encoded}"
 
 
-def _render_channel_image(image: str | None, is_muted: bool) -> str:
-    image_uri = _channel_image_data_uri(image)
-    if image_uri is None:
-        status_mark = (
-            '  <path d="M78 52L98 76M98 52L78 76" stroke="#E8EAED"'
-            ' stroke-width="7" stroke-linecap="round"/>\n'
-            if is_muted
-            else (
-                '  <path d="M78 51C86 59 86 70 78 78" stroke="#E8EAED"'
-                ' stroke-width="6" stroke-linecap="round"/>\n'
-                '  <path d="M89 42C102 55 102 74 89 87" stroke="#E8EAED"'
-                ' stroke-width="6" stroke-linecap="round"/>\n'
-            )
+def _render_channel_mix_image(
+    channel_image: str | None,
+    mix_image: str | None,
+    level: float,
+    is_muted: bool,
+) -> str:
+    channel_image_uri = _image_data_uri(channel_image)
+    if channel_image_uri is None:
+        channel_icon = (
+            '  <path d="M42 43H54L70 30V76L54 63H42V43Z" fill="#E8EAED"/>\n'
+            '  <path d="M79 42C87 50 87 59 79 67" stroke="#E8EAED"'
+            ' stroke-width="5" stroke-linecap="round"/>\n'
         )
-        icon = f'  <path d="M34 53H49L68 38V90L49 75H34V53Z" fill="#E8EAED"/>\n{status_mark}'
     else:
-        icon = (
-            f'  <image xlink:href="{escape(image_uri, quote=True)}" x="22" y="22" width="84" '
-            'height="84" preserveAspectRatio="xMidYMid meet"/>\n'
+        channel_icon = (
+            f'  <image xlink:href="{escape(channel_image_uri, quote=True)}"'
+            ' x="37" y="20" width="54" height="54"'
+            ' preserveAspectRatio="xMidYMid meet"/>\n'
         )
 
     border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
+    detail_color = _MUTED_BORDER if is_muted else "#C7C9CC"
+    mix_image_uri = _image_data_uri(mix_image)
+    if mix_image_uri is None:
+        mix_icon = (
+            f'  <path d="M22 101V97C22 89 28 84 35 84C42 84 48 89 48 97V101"'
+            f' stroke="{detail_color}" stroke-width="4" stroke-linecap="round"/>\n'
+            f'  <path d="M22 98V108M48 98V108" stroke="{detail_color}"'
+            ' stroke-width="5" stroke-linecap="round"/>\n'
+        )
+    else:
+        mix_icon = (
+            f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
+            ' x="21" y="85" width="28" height="28"'
+            ' preserveAspectRatio="xMidYMid meet"/>\n'
+        )
+
+    percentage = int(max(0.0, min(1.0, level)) * 100 + 0.5)
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
         ' xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128"'
@@ -93,7 +109,10 @@ def _render_channel_image(image: str | None, is_muted: bool) -> str:
         '  <rect x="5" y="5" width="118" height="118" rx="12"'
         f' fill="#111318" fill-opacity="0.35" stroke="{border}"'
         ' stroke-width="8"/>\n'
-        f"{icon}</svg>\n"
+        f"{channel_icon}{mix_icon}"
+        f'  <text x="106" y="107" fill="{detail_color}" font-family="Arial, sans-serif"'
+        f' font-size="20" font-weight="700" text-anchor="end">{percentage}%</text>\n'
+        "</svg>\n"
     )
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{encoded_svg}"
@@ -101,7 +120,7 @@ def _render_channel_image(image: str | None, is_muted: bool) -> str:
 
 @register_action("com.nekit678.wave-link.channel-control")
 class ChannelControlAction(Action):
-    """Toggle and display the global mute state of one Wave Link channel."""
+    """Toggle and display one Wave Link channel's mute state within a mix."""
 
     def __init__(
         self,
@@ -113,7 +132,8 @@ class ChannelControlAction(Action):
         super().__init__(action, context, settings, dependencies)
         self._wave_link_service = dependencies.wave_link
 
-    def on_will_appear(self, _payload: dict[str, Any]) -> None:
+    def on_will_appear(self, payload: dict[str, Any]) -> None:
+        self._controller = payload.get("controller", "Keypad")
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         self._apply_channels(self._wave_link.channels)
@@ -155,16 +175,16 @@ class ChannelControlAction(Action):
             self.show_alert()
             return
 
-        channel_id = self.settings.get("channelId")
-        if not isinstance(channel_id, str) or not channel_id:
-            self._apply_channels(wave_link.channels)
-            channel_id = self.settings.get("channelId")
-        if not isinstance(channel_id, str) or not channel_id:
+        channel, channel_mix = self._resolve_selection(wave_link.channels)
+        if channel is None or channel_mix is None:
             self.show_alert()
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
             return
 
-        self._watch(wave_link.toggle_channel_mute(channel_id), "toggle channel mute")
+        self._watch(
+            wave_link.toggle_channel_mix_mute(channel.id, channel_mix.id),
+            "toggle channel mix mute",
+        )
 
     def _on_channels_changed(self, channels: tuple[ChannelState, ...]) -> None:
         if getattr(self, "_wave_link", None) is None:
@@ -172,30 +192,60 @@ class ChannelControlAction(Action):
         self._apply_channels(channels)
 
     def _apply_channels(self, channels: tuple[ChannelState, ...]) -> None:
-        if not channels:
+        channel, channel_mix = self._resolve_selection(channels)
+        if channel is None:
             self.set_title("")
             self.set_state(1)
-            self.set_image(_render_channel_image(None, True))
+            self._set_key_image(_render_channel_mix_image(None, None, 0.0, True))
             self._send_channels_to_property_inspector(channels)
             return
 
-        channel_id = self.settings.get("channelId")
-        selected = next(
-            (
-                channel
-                for channel in channels
-                if isinstance(channel_id, str) and channel.id == channel_id
-            ),
-            None,
-        )
-        if selected is None:
-            selected = channels[0]
-            self.set_settings({**self.settings, "channelId": selected.id})
-
         self.set_title("")
-        self.set_state(int(selected.is_muted))
-        self.set_image(_render_channel_image(selected.image, selected.is_muted))
+        if channel_mix is None:
+            self.set_state(1)
+            self._set_key_image(_render_channel_mix_image(channel.image, None, 0.0, True))
+        else:
+            self.set_state(int(channel_mix.is_muted))
+            self._set_key_image(
+                _render_channel_mix_image(
+                    channel.image,
+                    channel_mix.image,
+                    channel_mix.level,
+                    channel_mix.is_muted,
+                )
+            )
         self._send_channels_to_property_inspector(channels)
+
+    def _resolve_selection(
+        self,
+        channels: tuple[ChannelState, ...],
+    ) -> tuple[ChannelState | None, ChannelMixState | None]:
+        if not channels:
+            return None, None
+
+        channel_id = self.settings.get("channelId")
+        channel = next(
+            (item for item in channels if isinstance(channel_id, str) and item.id == channel_id),
+            channels[0],
+        )
+        mix_id = self.settings.get("mixId")
+        channel_mix = next(
+            (item for item in channel.mixes if isinstance(mix_id, str) and item.id == mix_id),
+            channel.mixes[0] if channel.mixes else None,
+        )
+
+        settings = {**self.settings, "channelId": channel.id}
+        if channel_mix is None:
+            settings.pop("mixId", None)
+        else:
+            settings["mixId"] = channel_mix.id
+        if settings != self.settings:
+            self.set_settings(settings)
+        return channel, channel_mix
+
+    def _set_key_image(self, image: str) -> None:
+        if getattr(self, "_controller", "Keypad") not in {"Encoder", "Knob"}:
+            self.set_image(image)
 
     def _send_channels_to_property_inspector(
         self,
@@ -207,8 +257,19 @@ class ChannelControlAction(Action):
         self.send_to_property_inspector(
             {
                 "event": "channels",
-                "channels": [{"id": channel.id, "name": channel.name} for channel in channels],
+                "channels": [
+                    {
+                        "id": channel.id,
+                        "name": channel.name,
+                        "mixes": [
+                            {"id": channel_mix.id, "name": channel_mix.name}
+                            for channel_mix in channel.mixes
+                        ],
+                    }
+                    for channel in channels
+                ],
                 "selectedChannelId": self.settings.get("channelId", ""),
+                "selectedMixId": self.settings.get("mixId", ""),
             }
         )
 

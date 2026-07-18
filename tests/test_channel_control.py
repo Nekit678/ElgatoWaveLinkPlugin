@@ -6,13 +6,14 @@ from concurrent.futures import Future
 from typing import Any
 
 from wave_link_plugin.actions.channel_control import ChannelControlAction
-from wave_link_plugin.contracts import ActionDependencies, ChannelState
+from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MICROPHONE_IMAGE = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
 MUSIC_IMAGE = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+MONITOR_IMAGE = MUSIC_IMAGE
 
 
 def completed_future(result: Any = None, error: Exception | None = None) -> Future[Any]:
@@ -36,7 +37,7 @@ class FakeWaveLinkService:
     def __init__(self, channels: tuple[ChannelState, ...]) -> None:
         self.channels = channels
         self.listeners: set[Any] = set()
-        self.toggled_channel_ids: list[str] = []
+        self.toggled_pairs: list[tuple[str, str]] = []
         self.toggle_error: Exception | None = None
 
     def start(self) -> None:
@@ -54,12 +55,17 @@ class FakeWaveLinkService:
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         return completed_future(self.channels)
 
-    def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]:
-        self.toggled_channel_ids.append(channel_id)
+    def toggle_channel_mix_mute(
+        self,
+        channel_id: str,
+        mix_id: str,
+    ) -> Future[ChannelMixState]:
+        self.toggled_pairs.append((channel_id, mix_id))
         if self.toggle_error is not None:
             return completed_future(error=self.toggle_error)
         channel = next(channel for channel in self.channels if channel.id == channel_id)
-        return completed_future(channel)
+        channel_mix = next(item for item in channel.mixes if item.id == mix_id)
+        return completed_future(channel_mix)
 
     def publish(self, channels: tuple[ChannelState, ...]) -> None:
         self.channels = channels
@@ -69,9 +75,29 @@ class FakeWaveLinkService:
 
 class ChannelControlActionTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.monitor_mix = ChannelMixState(
+            "monitor",
+            "Monitor Mix",
+            0.75,
+            False,
+            MONITOR_IMAGE,
+        )
+        self.stream_mix = ChannelMixState("stream", "Stream Mix", 0.5, True)
         self.channels = (
-            ChannelState("microphone", "Microphone", False, MICROPHONE_IMAGE),
-            ChannelState("music", "Music", True, MUSIC_IMAGE),
+            ChannelState(
+                "microphone",
+                "Microphone",
+                False,
+                MICROPHONE_IMAGE,
+                (self.monitor_mix, self.stream_mix),
+            ),
+            ChannelState(
+                "music",
+                "Music",
+                True,
+                MUSIC_IMAGE,
+                (ChannelMixState("stream", "Stream Mix", 0.9, False),),
+            ),
         )
         self.wave_link = FakeWaveLinkService(self.channels)
         self.stream_dock = FakeStreamDockSender()
@@ -97,57 +123,88 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertTrue(image.startswith(prefix))
         return base64.b64decode(image.removeprefix(prefix)).decode("utf-8")
 
-    def test_appearance_selects_first_channel_and_displays_its_state(self) -> None:
+    def test_appearance_selects_first_channel_and_mix_and_displays_pair(self) -> None:
         action = self.create_action()
 
         action.on_will_appear({})
 
         self.assertEqual(action.settings["channelId"], "microphone")
+        self.assertEqual(action.settings["mixId"], "monitor")
         self.assertEqual(self.messages("setTitle")[-1]["payload"]["title"], "")
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 0)
-        self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", self.rendered_image())
-        self.assertIn('stroke="#7A7D82"', self.rendered_image())
-        self.assertIn('stroke-width="8"', self.rendered_image())
-        self.assertIn("xmlns:xlink=", self.rendered_image())
-        self.assertIn("xlink:href=", self.rendered_image())
+        rendered_image = self.rendered_image()
+        self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", rendered_image)
+        self.assertIn(f"data:image/gif;base64,{MONITOR_IMAGE}", rendered_image)
+        self.assertIn(">75%</text>", rendered_image)
+        self.assertIn('stroke="#7A7D82"', rendered_image)
+        self.assertIn('stroke-width="8"', rendered_image)
+        self.assertIn("xmlns:xlink=", rendered_image)
+        self.assertEqual(rendered_image.count("xlink:href="), 2)
         self.assertIn(action._on_channels_changed, self.wave_link.listeners)
 
-    def test_selected_channel_uses_its_own_image_and_muted_border(self) -> None:
-        action = self.create_action({"channelId": "music"})
+    def test_selected_pair_uses_mix_mute_and_level(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "stream"})
 
         action.on_will_appear({})
 
         rendered_image = self.rendered_image()
-        self.assertIn(f"data:image/gif;base64,{MUSIC_IMAGE}", rendered_image)
-        self.assertNotIn(MICROPHONE_IMAGE, rendered_image)
+        self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", rendered_image)
+        self.assertIn(">50%</text>", rendered_image)
         self.assertIn('stroke="#FF3C4E"', rendered_image)
         self.assertIn('stroke-width="8"', rendered_image)
 
-    def test_key_and_dial_toggle_the_configured_channel(self) -> None:
-        action = self.create_action({"channelId": "music"})
+    def test_key_and_dial_toggle_the_configured_pair(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
         action.on_will_appear({})
 
         action.on_key_down({})
         action.on_dial_down({})
 
-        self.assertEqual(self.wave_link.toggled_channel_ids, ["music", "music"])
+        self.assertEqual(
+            self.wave_link.toggled_pairs,
+            [("microphone", "monitor"), ("microphone", "monitor")],
+        )
 
-    def test_channel_event_updates_muted_state(self) -> None:
-        action = self.create_action({"channelId": "microphone"})
+    def test_channel_event_updates_pair_mute_and_level(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
         action.on_will_appear({})
 
         self.wave_link.publish(
             (
-                ChannelState("microphone", "Microphone", True),
+                ChannelState(
+                    "microphone",
+                    "Microphone",
+                    False,
+                    MICROPHONE_IMAGE,
+                    (
+                        ChannelMixState(
+                            "monitor",
+                            "Monitor Mix",
+                            0.42,
+                            True,
+                            MONITOR_IMAGE,
+                        ),
+                        self.stream_mix,
+                    ),
+                ),
                 self.channels[1],
             )
         )
 
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 1)
-        self.assertIn('stroke="#FF3C4E"', self.rendered_image())
+        rendered_image = self.rendered_image()
+        self.assertIn('stroke="#FF3C4E"', rendered_image)
+        self.assertIn(">42%</text>", rendered_image)
 
     def test_missing_image_uses_bordered_fallback(self) -> None:
-        self.wave_link.channels = (ChannelState("microphone", "Microphone", False),)
+        self.wave_link.channels = (
+            ChannelState(
+                "microphone",
+                "Microphone",
+                False,
+                mixes=(ChannelMixState("monitor", "Monitor Mix", 1.0, False),),
+            ),
+        )
         action = self.create_action()
 
         action.on_will_appear({})
@@ -155,23 +212,61 @@ class ChannelControlActionTests(unittest.TestCase):
         rendered_image = self.rendered_image()
         self.assertIn('stroke="#7A7D82"', rendered_image)
         self.assertIn("<path", rendered_image)
+        self.assertIn(">100%</text>", rendered_image)
 
     def test_missing_channel_falls_back_to_first_available_channel(self) -> None:
-        action = self.create_action({"channelId": "removed", "other": "value"})
+        action = self.create_action({"channelId": "removed", "mixId": "removed", "other": "value"})
 
         action.on_will_appear({})
 
-        self.assertEqual(action.settings, {"channelId": "microphone", "other": "value"})
+        self.assertEqual(
+            action.settings,
+            {"channelId": "microphone", "mixId": "monitor", "other": "value"},
+        )
+
+    def test_missing_mix_falls_back_to_first_mix_for_selected_channel(self) -> None:
+        action = self.create_action({"channelId": "music", "mixId": "removed"})
+
+        action.on_will_appear({})
+
+        self.assertEqual(action.settings, {"channelId": "music", "mixId": "stream"})
 
     def test_toggle_failure_shows_alert(self) -> None:
         self.wave_link.toggle_error = ConnectionError("Wave Link is offline")
-        action = self.create_action({"channelId": "microphone"})
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
         action.on_will_appear({})
 
         with self.assertLogs("wave_link_plugin.actions.channel_control", level="WARNING"):
             action.on_key_down({})
 
         self.assertEqual(len(self.messages("showAlert")), 1)
+
+    def test_property_inspector_receives_only_mixes_available_for_each_channel(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear({})
+
+        action.on_property_inspector_did_appear({})
+
+        payload = self.messages("sendToPropertyInspector")[-1]["payload"]
+        self.assertEqual(
+            payload["channels"][0]["mixes"],
+            [
+                {"id": "monitor", "name": "Monitor Mix"},
+                {"id": "stream", "name": "Stream Mix"},
+            ],
+        )
+        self.assertEqual(
+            payload["channels"][1]["mixes"],
+            [{"id": "stream", "name": "Stream Mix"}],
+        )
+        self.assertEqual(payload["selectedMixId"], "monitor")
+
+    def test_knob_does_not_receive_keypad_image(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+
+        action.on_will_appear({"controller": "Knob"})
+
+        self.assertEqual(self.messages("setImage"), [])
 
     def test_disappearance_unsubscribes_from_channel_events(self) -> None:
         action = self.create_action()

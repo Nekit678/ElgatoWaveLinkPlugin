@@ -4,14 +4,15 @@ import asyncio
 import unittest
 from typing import Any
 
-from wavelink_adapter import Channel, ConnectionState, ImageInfo
+from wavelink_adapter import Channel, ChannelMix, ConnectionState, ImageInfo, Mix
 
-from wave_link_plugin.contracts import ChannelState, WaveLinkPort
+from wave_link_plugin.contracts import ChannelMixState, ChannelState, WaveLinkPort
 from wave_link_plugin.wave_link import WaveLinkService
 
 MICROPHONE_IMAGE = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+MONITOR_IMAGE = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 
 
 class FakeWaveLinkClient:
@@ -23,11 +24,29 @@ class FakeWaveLinkClient:
                 name="Microphone",
                 is_muted=False,
                 image=ImageInfo(img_data=MICROPHONE_IMAGE),
+                mixes=[
+                    ChannelMix(id="monitor", level=0.75, is_muted=False),
+                    ChannelMix(mix_id="stream", level=0.5, is_muted=True),
+                ],
             ),
-            Channel(id="music", name="Music", is_muted=True),
+            Channel(
+                id="music",
+                name="Music",
+                is_muted=True,
+                mixes=[ChannelMix(id="stream", level=0.9, is_muted=False)],
+            ),
+        ]
+        self.mixes = [
+            Mix(
+                id="monitor",
+                name="Monitor Mix",
+                image=ImageInfo(img_data=MONITOR_IMAGE),
+            ),
+            Mix(id="stream", name="Stream Mix"),
         ]
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
+        self.mix_mute_calls: list[tuple[str, str, bool]] = []
         self.close_calls = 0
 
     def on_typed(self, method: str, handler: Any) -> None:
@@ -50,10 +69,24 @@ class FakeWaveLinkClient:
     async def get_channels(self) -> list[Channel]:
         return self.channels
 
+    async def get_mixes(self) -> list[Mix]:
+        return self.mixes
+
     async def set_channel_mute(self, channel_id: str, muted: bool) -> None:
         self.mute_calls.append((channel_id, muted))
         channel = next(channel for channel in self.channels if channel.id == channel_id)
         channel.is_muted = muted
+
+    async def set_channel_mix_mute(
+        self,
+        channel_id: str,
+        mix_id: str,
+        muted: bool,
+    ) -> None:
+        self.mix_mute_calls.append((channel_id, mix_id, muted))
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        channel_mix = next(item for item in channel.mixes or () if item.identifier == mix_id)
+        channel_mix.is_muted = muted
 
 
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -85,11 +118,45 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(snapshots[-1][0], second)
 
+    async def test_toggle_channel_mix_uses_pair_state_and_publishes_result(self) -> None:
+        snapshots: list[tuple[ChannelState, ...]] = []
+        self.service.add_channel_listener(snapshots.append)
+
+        first = await self.service._toggle_channel_mix_mute("microphone", "monitor")
+        second = await self.service._toggle_channel_mix_mute("microphone", "monitor")
+
+        self.assertTrue(first.is_muted)
+        self.assertFalse(second.is_muted)
+        self.assertEqual(first.name, "Monitor Mix")
+        self.assertEqual(first.level, 0.75)
+        self.assertEqual(first.image, MONITOR_IMAGE)
+        self.assertEqual(
+            self.client.mix_mute_calls,
+            [
+                ("microphone", "monitor", True),
+                ("microphone", "monitor", False),
+            ],
+        )
+        self.assertEqual(snapshots[-1][0].mixes[0], second)
+
     async def test_unknown_channel_is_rejected_without_setter_call(self) -> None:
         with self.assertRaisesRegex(LookupError, "missing"):
             await self.service._toggle_channel_mute("missing")
 
         self.assertEqual(self.client.mute_calls, [])
+
+    async def test_mix_not_available_for_channel_is_rejected(self) -> None:
+        with self.assertRaisesRegex(LookupError, "monitor.*music"):
+            await self.service._toggle_channel_mix_mute("music", "monitor")
+
+        self.assertEqual(self.client.mix_mute_calls, [])
+
+    def test_mix_metadata_event_updates_nested_channel_state(self) -> None:
+        self.service._replace_snapshot(self.client.channels, self.client.mixes)
+
+        self.service._on_mix_changed(Mix(id="monitor", name="Headphones"))
+
+        self.assertEqual(self.service.channels[0].mixes[0].name, "Headphones")
 
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
@@ -107,6 +174,16 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
             service.stop()
 
         self.assertEqual(channels[0].id, "microphone")
+        self.assertEqual(
+            channels[0].mixes[0],
+            ChannelMixState(
+                id="monitor",
+                name="Monitor Mix",
+                level=0.75,
+                is_muted=False,
+                image=MONITOR_IMAGE,
+            ),
+        )
         self.assertEqual(client.close_calls, 1)
 
 
