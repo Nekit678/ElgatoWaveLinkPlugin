@@ -11,6 +11,7 @@ from wave_link_plugin.mirabox_sdk import (
     ActionRegistry,
     Controller,
     Coordinates,
+    DidReceiveGlobalSettingsEvent,
     GetGlobalSettingsCommand,
     InvalidPluginLaunchArgumentsError,
     JsonObject,
@@ -23,6 +24,7 @@ from wave_link_plugin.mirabox_sdk import (
     RegistrationPluginInfo,
     StreamDockPlugin,
     StreamDockSender,
+    SystemDidWakeUpEvent,
     WillAppearEvent,
     parse_plugin_cli_arguments,
     run_plugin_cli,
@@ -59,6 +61,12 @@ class RecordingAction(Action[JsonObject, ExampleDependencies]):
     def on_key_down(self, event: KeyDownEvent) -> None:
         self.received_events.append(event)
 
+    def on_did_receive_global_settings(self, event: DidReceiveGlobalSettingsEvent) -> None:
+        self.received_events.append(event)
+
+    def on_system_did_wake_up(self, event: SystemDidWakeUpEvent) -> None:
+        self.received_events.append(event)
+
     def on_will_disappear(self, event=None) -> None:
         self.received_events.append(event)
 
@@ -79,6 +87,14 @@ class FailingAction(RecordingAction):
     def on_will_appear(self, event: WillAppearEvent) -> None:
         super().on_will_appear(event)
         raise RuntimeError("appearance failed")
+
+
+class FailingBroadcastAction(RecordingAction):
+    def on_did_receive_global_settings(self, _event: DidReceiveGlobalSettingsEvent) -> None:
+        raise RuntimeError("global settings failed")
+
+    def on_system_did_wake_up(self, _event: SystemDidWakeUpEvent) -> None:
+        raise RuntimeError("system wake-up failed")
 
 
 def launch_arguments() -> PluginLaunchArguments:
@@ -250,6 +266,39 @@ class StreamDockPluginRuntimeTests(unittest.TestCase):
         self.assertIsNotNone(action)
         assert action is not None
         self.assertEqual(action.received_events[-1], None)
+
+    def test_broadcast_failure_does_not_block_other_actions(self) -> None:
+        runtime, stream_dock = self.build_runtime()
+        dependencies = ExampleDependencies(stream_dock)
+        failing_action = FailingBroadcastAction(
+            "com.example.failing-broadcast",
+            "failing-button",
+            {},
+            dependencies,
+        )
+        healthy_action = RecordingAction(
+            ACTION_UUID,
+            "healthy-button",
+            {},
+            dependencies,
+        )
+        runtime.actions = {
+            failing_action.context: failing_action,
+            healthy_action.context: healthy_action,
+        }
+        global_settings = DidReceiveGlobalSettingsEvent(settings={"theme": "dark"})
+        system_wake_up = SystemDidWakeUpEvent()
+
+        with self.assertLogs("wave_link_plugin.mirabox_sdk.plugin", level="ERROR") as logs:
+            runtime.on_stream_dock_event(global_settings)
+            runtime.on_stream_dock_event(system_wake_up)
+
+        self.assertEqual(
+            healthy_action.received_events,
+            [global_settings, system_wake_up],
+        )
+        self.assertEqual(runtime.global_settings, {"theme": "dark"})
+        self.assertTrue(all("failing-button" in message for message in logs.output))
 
 
 class PluginCliTests(unittest.TestCase):

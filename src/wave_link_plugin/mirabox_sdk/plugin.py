@@ -144,12 +144,11 @@ class StreamDockPlugin(StreamDockListener, Generic[DependenciesT]):
 
         if isinstance(event, DidReceiveGlobalSettingsEvent):
             self.global_settings = event.settings
-            for action in self.actions.values():
-                action.on_did_receive_global_settings(event)
+            self._dispatch_broadcast_event(event)
             return
 
         if not isinstance(event, ActionEvent):
-            self._dispatch_global_event(event)
+            self._dispatch_broadcast_event(event)
             return
 
         action = self.actions.get(event.context)
@@ -231,18 +230,35 @@ class StreamDockPlugin(StreamDockListener, Generic[DependenciesT]):
         elif isinstance(event, SendToPluginEvent):
             action.on_send_to_plugin(event)
 
-    def _dispatch_global_event(self, event: StreamDockEvent) -> None:
-        for action in self.actions.values():
-            if isinstance(event, DeviceDidConnectEvent):
-                action.on_device_did_connect(event)
-            elif isinstance(event, DeviceDidDisconnectEvent):
-                action.on_device_did_disconnect(event)
-            elif isinstance(event, ApplicationDidLaunchEvent):
-                action.on_application_did_launch(event)
-            elif isinstance(event, ApplicationDidTerminateEvent):
-                action.on_application_did_terminate(event)
-            elif isinstance(event, SystemDidWakeUpEvent):
-                action.on_system_did_wake_up(event)
+    def _dispatch_broadcast_event(self, event: StreamDockEvent) -> None:
+        for action in tuple(self.actions.values()):
+            try:
+                self._dispatch_broadcast_event_to_action(action, event)
+            except Exception:
+                logger.exception(
+                    "Failed to process broadcast Stream Dock event %s for action %s context %s",
+                    event.event_name,
+                    action.action,
+                    action.context,
+                )
+
+    @staticmethod
+    def _dispatch_broadcast_event_to_action(
+        action: Action[Any, DependenciesT],
+        event: StreamDockEvent,
+    ) -> None:
+        if isinstance(event, DidReceiveGlobalSettingsEvent):
+            action.on_did_receive_global_settings(event)
+        elif isinstance(event, DeviceDidConnectEvent):
+            action.on_device_did_connect(event)
+        elif isinstance(event, DeviceDidDisconnectEvent):
+            action.on_device_did_disconnect(event)
+        elif isinstance(event, ApplicationDidLaunchEvent):
+            action.on_application_did_launch(event)
+        elif isinstance(event, ApplicationDidTerminateEvent):
+            action.on_application_did_terminate(event)
+        elif isinstance(event, SystemDidWakeUpEvent):
+            action.on_system_did_wake_up(event)
 
     def set_global_settings(self, settings: JsonObject) -> None:
         self.global_settings = settings
