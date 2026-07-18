@@ -9,6 +9,7 @@ from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
 from wave_link_plugin.mirabox_sdk import (
     Controller,
+    Coordinates,
     DialDownEvent,
     DidReceiveSettingsEvent,
     JsonObject,
@@ -141,20 +142,38 @@ class ChannelControlActionTests(unittest.TestCase):
         )
 
     @staticmethod
-    def will_appear_event(controller: Controller | None = None) -> WillAppearEvent:
+    def will_appear_event(controller: Controller = Controller.KEYPAD) -> WillAppearEvent:
         return WillAppearEvent(
             action=ACTION_UUID,
             context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
             controller=controller,
+            is_in_multi_action=False,
         )
 
     @staticmethod
     def key_down_event() -> KeyDownEvent:
-        return KeyDownEvent(action=ACTION_UUID, context="context")
+        return KeyDownEvent(
+            action=ACTION_UUID,
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            is_in_multi_action=False,
+        )
 
     @staticmethod
     def dial_down_event() -> DialDownEvent:
-        return DialDownEvent(action=ACTION_UUID, context="context")
+        return DialDownEvent(
+            action=ACTION_UUID,
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            controller=Controller.KNOB,
+        )
 
     def messages(self, event: str) -> list[dict[str, Any]]:
         return [message for message in self.stream_dock.messages if message["event"] == event]
@@ -210,7 +229,10 @@ class ChannelControlActionTests(unittest.TestCase):
             DidReceiveSettingsEvent(
                 action=ACTION_UUID,
                 context="context",
+                device="device-uuid",
                 settings=action.settings,
+                coordinates=Coordinates(0, 0),
+                is_in_multi_action=False,
             )
         )
 
@@ -313,7 +335,11 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear(self.will_appear_event())
 
         action.on_property_inspector_did_appear(
-            PropertyInspectorDidAppearEvent(action=ACTION_UUID, context="context")
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
         )
 
         payload = self.messages("sendToPropertyInspector")[-1]["payload"]
@@ -348,7 +374,17 @@ class ChannelControlActionTests(unittest.TestCase):
         action = self.create_action()
         action.on_will_appear(self.will_appear_event())
 
-        action.on_will_disappear(WillDisappearEvent(action=ACTION_UUID, context="context"))
+        action.on_will_disappear(
+            WillDisappearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                settings={},
+                coordinates=Coordinates(0, 0),
+                controller=Controller.KEYPAD,
+                is_in_multi_action=False,
+            )
+        )
 
         self.assertNotIn(action._on_channels_changed, self.wave_link.listeners)
 

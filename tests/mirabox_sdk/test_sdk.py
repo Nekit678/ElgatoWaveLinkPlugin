@@ -16,8 +16,10 @@ from wave_link_plugin.mirabox_sdk import (
     DeviceSize,
     DialRotateEvent,
     GetSettingsCommand,
+    InvalidFieldError,
     KeyDownEvent,
     LogMessageCommand,
+    MalformedEventError,
     PropertyInspectorMessage,
     SendToPluginEvent,
     SetTitleCommand,
@@ -26,6 +28,8 @@ from wave_link_plugin.mirabox_sdk import (
     TitleParameters,
     TitleParametersDidChangeEvent,
     TouchTapEvent,
+    UnknownStreamDockEvent,
+    UnsupportedEventError,
     WebSocketStreamDockConnection,
     WillAppearEvent,
     parse_stream_dock_event,
@@ -140,7 +144,13 @@ class StreamDockEventParsingTests(unittest.TestCase):
                 "event": "willAppear",
                 "action": "action-uuid",
                 "context": "dial",
-                "payload": {"controller": "Knob"},
+                "device": "device-uuid",
+                "payload": {
+                    "controller": "Knob",
+                    "settings": {},
+                    "coordinates": {"column": 0, "row": 0},
+                    "isInMultiAction": False,
+                },
             }
         )
 
@@ -149,7 +159,11 @@ class StreamDockEventParsingTests(unittest.TestCase):
             WillAppearEvent(
                 action="action-uuid",
                 context="dial",
+                device="device-uuid",
+                settings={},
+                coordinates=Coordinates(0, 0),
                 controller=Controller.KNOB,
+                is_in_multi_action=False,
             ),
         )
 
@@ -245,10 +259,61 @@ class StreamDockEventParsingTests(unittest.TestCase):
             {"event": "logMessage", "payload": {"message": "Channel updated"}},
         )
 
-    def test_rejects_unknown_and_incomplete_events(self) -> None:
-        self.assertIsNone(parse_stream_dock_event({"event": "unknown"}))
-        self.assertIsNone(parse_stream_dock_event({"event": "keyDown", "context": "button"}))
-        self.assertIsNone(
+    def test_preserves_unknown_event_for_forward_compatibility(self) -> None:
+        data = {"event": "futureEvent", "payload": {"version": 2}}
+
+        event = parse_stream_dock_event(data)
+
+        self.assertEqual(
+            event,
+            UnknownStreamDockEvent(event="futureEvent", data=data),
+        )
+        self.assertEqual(event.event_name, "futureEvent")
+
+    def test_can_reject_unknown_event_explicitly(self) -> None:
+        with self.assertRaises(UnsupportedEventError) as caught:
+            parse_stream_dock_event({"event": "futureEvent"}, allow_unknown=False)
+
+        self.assertEqual(caught.exception.event_name, "futureEvent")
+        self.assertEqual(caught.exception.path, ("event",))
+        self.assertEqual(
+            str(caught.exception),
+            "event 'futureEvent', $.event: unsupported Stream Dock event",
+        )
+
+    def test_reports_exact_path_for_missing_known_event_field(self) -> None:
+        with self.assertRaises(InvalidFieldError) as caught:
+            parse_stream_dock_event(
+                {
+                    "event": "keyDown",
+                    "action": "action-uuid",
+                    "context": "button",
+                    "device": "device-uuid",
+                    "payload": {
+                        "settings": {},
+                        "coordinates": {"column": 0, "row": 0},
+                    },
+                }
+            )
+
+        self.assertEqual(caught.exception.event_name, "keyDown")
+        self.assertEqual(caught.exception.path, ("payload", "isInMultiAction"))
+        self.assertEqual(caught.exception.reason, "required field is missing")
+        self.assertEqual(
+            str(caught.exception),
+            "event 'keyDown', $.payload.isInMultiAction: required field is missing",
+        )
+
+    def test_rejects_non_object_event_envelope(self) -> None:
+        with self.assertRaisesRegex(MalformedEventError, r"\$: expected event object"):
+            parse_stream_dock_event([])
+
+    def test_rejects_non_finite_number_outside_json_standard(self) -> None:
+        with self.assertRaisesRegex(MalformedEventError, "non-JSON value"):
+            parse_stream_dock_event({"event": "futureEvent", "payload": float("nan")})
+
+    def test_reports_invalid_property_inspector_payload(self) -> None:
+        with self.assertRaises(InvalidFieldError) as caught:
             parse_stream_dock_event(
                 {
                     "event": "sendToPlugin",
@@ -257,7 +322,47 @@ class StreamDockEventParsingTests(unittest.TestCase):
                     "payload": "not-an-object",
                 }
             )
-        )
+
+        self.assertEqual(caught.exception.path, ("payload",))
+        self.assertEqual(caught.exception.reason, "expected object")
+
+    def test_does_not_default_missing_dial_rotation_values(self) -> None:
+        data = {
+            "event": "dialRotate",
+            "action": "action-uuid",
+            "context": "dial",
+            "device": "device-uuid",
+            "payload": {
+                "settings": {},
+                "coordinates": {"column": 0, "row": 0},
+                "pressed": False,
+            },
+        }
+
+        with self.assertRaises(InvalidFieldError) as caught:
+            parse_stream_dock_event(data)
+
+        self.assertEqual(caught.exception.path, ("payload", "ticks"))
+
+    def test_rejects_boolean_where_dial_ticks_requires_integer(self) -> None:
+        with self.assertRaises(InvalidFieldError) as caught:
+            parse_stream_dock_event(
+                {
+                    "event": "dialRotate",
+                    "action": "action-uuid",
+                    "context": "dial",
+                    "device": "device-uuid",
+                    "payload": {
+                        "settings": {},
+                        "coordinates": {"column": 0, "row": 0},
+                        "ticks": True,
+                        "pressed": False,
+                    },
+                }
+            )
+
+        self.assertEqual(caught.exception.path, ("payload", "ticks"))
+        self.assertEqual(caught.exception.reason, "expected integer")
 
 
 class WebSocketStreamDockConnectionTests(unittest.TestCase):
@@ -272,7 +377,9 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         connection.set_listener(listener)
         incoming = (
             '{"event":"keyDown","action":"action-uuid","context":"button",'
-            '"payload":{"controller":"Keypad","settings":{"channelId":"microphone"}}}'
+            '"device":"device-uuid","payload":{"controller":"Keypad",'
+            '"settings":{"channelId":"microphone"},'
+            '"coordinates":{"column":0,"row":0},"isInMultiAction":false}}'
         )
 
         connection._on_open(web_socket)
@@ -285,8 +392,11 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
             KeyDownEvent(
                 action="action-uuid",
                 context="button",
+                device="device-uuid",
                 controller=Controller.KEYPAD,
                 settings={"channelId": "microphone"},
+                coordinates=Coordinates(0, 0),
+                is_in_multi_action=False,
             )
         )
         self.assertEqual(
@@ -314,11 +424,38 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         connection = WebSocketStreamDockConnection(12345)
         connection.set_listener(listener)
 
-        with self.assertLogs("wave_link_plugin.mirabox_sdk.connection", level="WARNING"):
+        with self.assertLogs("wave_link_plugin.mirabox_sdk.connection", level="WARNING") as logs:
             connection._on_message(app_factory.return_value, "not-json")
             connection._on_message(app_factory.return_value, "[]")
+            connection._on_message(
+                app_factory.return_value,
+                '{"event":"dialRotate","action":"action-uuid",'
+                '"context":"dial","device":"device-uuid","payload":'
+                '{"settings":{},"coordinates":{"column":0,"row":0},'
+                '"pressed":false}}',
+            )
 
         listener.on_stream_dock_event.assert_not_called()
+        self.assertTrue(any("expected event object" in line for line in logs.output))
+        self.assertTrue(any("$.payload.ticks" in line for line in logs.output))
+
+    @patch("wave_link_plugin.mirabox_sdk.connection.websocket.WebSocketApp")
+    def test_forwards_unknown_inbound_event(self, app_factory: Mock) -> None:
+        listener = Mock()
+        connection = WebSocketStreamDockConnection(12345)
+        connection.set_listener(listener)
+
+        connection._on_message(
+            app_factory.return_value,
+            '{"event":"futureEvent","payload":{"version":2}}',
+        )
+
+        listener.on_stream_dock_event.assert_called_once_with(
+            UnknownStreamDockEvent(
+                event="futureEvent",
+                data={"event": "futureEvent", "payload": {"version": 2}},
+            )
+        )
 
     @patch("wave_link_plugin.mirabox_sdk.connection.websocket.WebSocketApp")
     def test_delegates_connection_lifecycle(self, app_factory: Mock) -> None:

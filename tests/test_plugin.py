@@ -6,6 +6,8 @@ from unittest.mock import Mock, call, patch
 from wave_link_plugin.__main__ import main
 from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.mirabox_sdk import (
+    Controller,
+    Coordinates,
     GetGlobalSettingsCommand,
     KeyDownEvent,
     RegisterPluginCommand,
@@ -39,7 +41,11 @@ class PluginActionLifecycleTests(unittest.TestCase):
         event = WillAppearEvent(
             action="com.nekit678.wave-link.channel-control",
             context="context",
+            device="device-uuid",
             settings={"channelId": "microphone"},
+            coordinates=Coordinates(0, 0),
+            controller=Controller.KEYPAD,
+            is_in_multi_action=False,
         )
 
         plugin.on_stream_dock_event(event)
@@ -78,7 +84,14 @@ class PluginActionLifecycleTests(unittest.TestCase):
         )
         action = Mock()
         plugin.actions["context"] = action
-        event = KeyDownEvent(action="action-uuid", context="context")
+        event = KeyDownEvent(
+            action="action-uuid",
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            is_in_multi_action=False,
+        )
 
         plugin.on_stream_dock_event(event)
 
@@ -94,7 +107,14 @@ class PluginActionLifecycleTests(unittest.TestCase):
         )
         action = Mock()
         plugin.actions["context"] = action
-        event = TouchTapEvent(action="action-uuid", context="context")
+        event = TouchTapEvent(
+            action="action-uuid",
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            is_in_multi_action=False,
+        )
 
         plugin.on_stream_dock_event(event)
 
@@ -113,6 +133,9 @@ class PluginActionLifecycleTests(unittest.TestCase):
         event = TitleParametersDidChangeEvent(
             action="action-uuid",
             context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
             title="Microphone",
             title_parameters=TitleParameters(
                 font_family="Arial",

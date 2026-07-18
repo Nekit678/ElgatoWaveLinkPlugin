@@ -6,10 +6,9 @@ from typing import Any
 
 import websocket
 
-from .messages import (
-    StreamDockCommand,
-    parse_stream_dock_event,
-)
+from .commands import StreamDockCommand
+from .errors import StreamDockProtocolError
+from .parser import parse_stream_dock_event
 from .protocols import StreamDockConnection, StreamDockListener
 
 logger = logging.getLogger(__name__)
@@ -52,12 +51,13 @@ class WebSocketStreamDockConnection(StreamDockConnection):
         logger.info("Stream Dock -> Plugin: %s", message)
         try:
             data = json.loads(message)
-        except json.JSONDecodeError:
-            logger.warning("Ignoring invalid JSON from Stream Dock")
+        except (json.JSONDecodeError, TypeError) as exc:
+            logger.warning("Ignoring invalid JSON from Stream Dock: %s", exc)
             return
-        event = parse_stream_dock_event(data)
-        if event is None:
-            logger.warning("Ignoring an unsupported or malformed Stream Dock event")
+        try:
+            event = parse_stream_dock_event(data)
+        except StreamDockProtocolError as exc:
+            logger.warning("Ignoring malformed Stream Dock event: %s", exc)
             return
 
         listener = self._listener

@@ -5,7 +5,8 @@ from __future__ import annotations
 from abc import abstractmethod
 from typing import Protocol
 
-from .messages import StreamDockCommand, StreamDockEvent
+from .commands import StreamDockCommand
+from .events import StreamDockEvent
 
 
 class StreamDockSender(Protocol):

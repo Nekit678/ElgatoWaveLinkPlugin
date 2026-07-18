@@ -91,7 +91,7 @@ class Plugin(StreamDockListener):
         try:
             self._dispatch(event)
         except Exception:
-            logger.exception("Failed to process Stream Dock event %s", event.event)
+            logger.exception("Failed to process Stream Dock event %s", event.event_name)
 
     def _dispatch(self, event: StreamDockEvent) -> None:
         if isinstance(event, WillAppearEvent):
