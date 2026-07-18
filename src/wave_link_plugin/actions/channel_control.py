@@ -403,6 +403,146 @@ def _render_encoder_image(
     return f"data:image/svg+xml;base64,{encoded_svg}"
 
 
+def _render_touchbar_image(
+    channel_image: str | None,
+    channel_name: str,
+    mix_image: str | None,
+    mix_image_name: str | None,
+    mix_id: str | None,
+    mix_name: str | None,
+    level: float,
+    level_meter: float,
+    is_muted: bool,
+    style: ChannelControlStyle,
+) -> str:
+    channel_image_uri = _image_data_uri(channel_image)
+    if channel_image_uri is None:
+        channel_icon = (
+            '  <rect x="14" y="14" width="52" height="52" rx="8" fill="#D83A9D"/>\n'
+            '  <path d="M35 50V30L53 27V45" stroke="#17191D" stroke-width="4"'
+            ' stroke-linecap="round" stroke-linejoin="round"/>\n'
+            '  <circle cx="30" cy="51" r="6" fill="#17191D"/>\n'
+            '  <circle cx="48" cy="46" r="6" fill="#17191D"/>\n'
+        )
+    else:
+        channel_icon = (
+            f'  <image xlink:href="{escape(channel_image_uri, quote=True)}"'
+            ' x="14" y="14" width="52" height="52" rx="8"'
+            ' preserveAspectRatio="xMidYMid meet"/>\n'
+        )
+
+    detail_color = "#D94B5F" if is_muted else "#D9DADD"
+    icon_name = _resolved_mix_icon_name(mix_image_name, mix_id, mix_name)
+    mix_icon = (
+        _mix_icon_svg_at(icon_name, detail_color, 80, 54, 24) if icon_name is not None else None
+    )
+    mix_image_uri = _image_data_uri(mix_image) if mix_icon is None else None
+    if mix_icon is None and mix_image_uri is not None:
+        mix_icon = (
+            f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
+            ' x="80" y="54" width="24" height="24"'
+            ' preserveAspectRatio="xMidYMid meet"/>\n'
+        )
+    if mix_icon is None:
+        mix_icon = _mix_icon_svg_at("mixes", detail_color, 80, 54, 24) or ""
+
+    volume_value = max(0.0, min(1.0, level))
+    meter_value = max(0.0, min(1.0, level_meter))
+    track_x = 340.0
+    track_width = 300.0
+    if style is ChannelControlStyle.LEVEL_METER:
+        scale_mode = "meter"
+        scale_label = "LEVEL METER"
+    elif style is ChannelControlStyle.VOLUME_SLIDER:
+        scale_mode = "volume"
+        scale_label = "VOLUME"
+    else:
+        scale_mode = "combined"
+        scale_label = "LEVEL  ·  VOLUME"
+
+    active_opacity = "0.38" if is_muted else "1"
+    meter_bar = ""
+    volume_bar = ""
+    volume_marker = ""
+    if scale_mode in {"meter", "combined"}:
+        meter_bar = (
+            f'  <rect data-level-meter="true" data-scale-value="{meter_value * 100:g}"'
+            f' x="{track_x:g}" y="53" width="{track_width * meter_value:g}" height="10"'
+            f' rx="5" fill="#3CB85B" opacity="{active_opacity}"/>\n'
+        )
+    if scale_mode == "volume":
+        volume_bar = (
+            f'  <rect data-volume-slider="true" data-scale-value="{volume_value * 100:g}"'
+            f' x="{track_x:g}" y="53" width="{track_width * volume_value:g}" height="10"'
+            f' rx="5" fill="#F4F5F6" opacity="{active_opacity}"/>\n'
+        )
+    elif scale_mode == "combined":
+        marker_x = track_x + (track_width - 4) * volume_value
+        volume_marker = (
+            f'  <rect data-volume-marker="true" data-volume-value="{volume_value * 100:g}"'
+            f' x="{marker_x:g}" y="46" width="4" height="24" rx="2"'
+            f' fill="#F4F5F6" stroke="#202226" stroke-width="1" opacity="{active_opacity}"/>\n'
+        )
+
+    border = "#D94B5F" if is_muted else "#53565B"
+    title = channel_name if len(channel_name) <= 22 else f"{channel_name[:21]}…"
+    subtitle = mix_name or "Mix unavailable"
+    subtitle = subtitle if len(subtitle) <= 24 else f"{subtitle[:23]}…"
+    mute_badge = (
+        '  <g data-muted="true">\n'
+        '    <rect x="674" y="15" width="92" height="22" rx="11" fill="#6A2732"/>\n'
+        '    <text x="720" y="30" fill="#FFABB5" font-family="Arial, sans-serif"'
+        ' font-size="12" font-weight="700" text-anchor="middle">MUTED</text>\n'
+        "  </g>\n"
+        if is_muted
+        else ""
+    )
+
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg"'
+        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="800" height="100"'
+        f' viewBox="0 0 800 100" fill="none" data-touchbar="true"'
+        f' data-scale-mode="{scale_mode}">\n'
+        "  <defs>\n"
+        '    <linearGradient id="touchbarFill" x1="800" y1="50" x2="0" y2="50"'
+        ' gradientUnits="userSpaceOnUse">\n'
+        '      <stop stop-color="#383838"/>\n'
+        '      <stop offset="1" stop-color="#292929"/>\n'
+        "    </linearGradient>\n"
+        '    <clipPath id="touchbarTitleClip">'
+        '<rect x="79" y="10" width="238" height="38"/></clipPath>\n'
+        '    <clipPath id="touchbarMixClip">'
+        '<rect x="111" y="50" width="206" height="32"/></clipPath>\n'
+        "  </defs>\n"
+        f'  <rect x="0.75" y="0.75" width="798.5" height="98.5" rx="14"'
+        f' fill="url(#touchbarFill)" stroke="{border}" stroke-width="1.5"/>\n'
+        '  <path d="M14 1.5H786C793 1.5 798.5 7 798.5 14" stroke="#FFFFFF"'
+        ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
+        f"{channel_icon}"
+        f'  <text x="80" y="39" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        ' font-size="25" font-weight="700" clip-path="url(#touchbarTitleClip)">'
+        f"{escape(title)}</text>\n"
+        f"{mix_icon}"
+        f'  <text x="112" y="71" fill="{detail_color}" font-family="Arial, sans-serif"'
+        ' font-size="16" font-weight="600" clip-path="url(#touchbarMixClip)">'
+        f"{escape(subtitle)}</text>\n"
+        '  <path d="M320 17V83" stroke="#FFFFFF" stroke-opacity="0.1"/>\n'
+        f'  <text x="{track_x:g}" y="37" fill="#BFC2C6" font-family="Arial, sans-serif"'
+        f' font-size="13" font-weight="700" letter-spacing="1">{scale_label}</text>\n'
+        f'  <rect x="{track_x:g}" y="53" width="{track_width:g}" height="10" rx="5"'
+        ' fill="#090A0C" fill-opacity="0.65"/>\n'
+        f"{meter_bar}{volume_bar}{volume_marker}{mute_badge}"
+        f'  <text x="780" y="73" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        ' font-size="42" font-weight="700" text-anchor="end">'
+        f"{int(volume_value * 100 + 0.5)}</text>\n"
+        '  <text x="782" y="88" fill="#D9DADD" font-family="Arial, sans-serif"'
+        ' font-size="15" font-weight="700" text-anchor="end">%</text>\n'
+        "</svg>\n"
+    )
+    encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded_svg}"
+
+
 @register_action("com.nekit678.wave-link.channel-control")
 class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     """Control and display one Wave Link channel's state within a mix."""
@@ -426,13 +566,13 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._volume_preview_active = False
         self._volume_preview_generation = 0
         self._volume_preview_timer: Timer | None = None
-        self._last_encoder_feedback: tuple[object, ...] | None = None
+        self._last_display_feedback: tuple[object, ...] | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
         self._controller = event.controller
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
-        if self._is_encoder:
+        if self._uses_level_meter:
             self._wave_link.add_channel_meter_listener(self._on_channel_meter_changed)
         self._apply_channels(self._wave_link.channels)
         self._watch(self._wave_link.refresh_channels(), "refresh Wave Link channels")
@@ -443,7 +583,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if wave_link is not None:
             self._wave_link = None
             wave_link.remove_channel_listener(self._on_channels_changed)
-            if self._is_encoder:
+            if self._uses_level_meter:
                 wave_link.remove_channel_meter_listener(self._on_channel_meter_changed)
 
     def on_key_down(self, _event: KeyDownEvent) -> None:
@@ -589,7 +729,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             return
         self._level_meter = max(0.0, min(1.0, level))
         channel, channel_mix = self._resolve_selection(self._wave_link.channels)
-        self._set_encoder_feedback(channel, channel_mix)
+        self._set_display_feedback(channel, channel_mix)
 
     def _apply_channels(self, channels: tuple[ChannelState, ...]) -> None:
         channel, channel_mix = self._resolve_selection(channels)
@@ -612,7 +752,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     self.settings.control_type,
                 )
             )
-            self._set_encoder_feedback(None, None)
+            self._set_display_feedback(None, None)
             self._send_channels_to_property_inspector(channels)
             return
 
@@ -672,7 +812,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     self.settings.control_type,
                 )
             )
-        self._set_encoder_feedback(channel, channel_mix)
+        self._set_display_feedback(channel, channel_mix)
         self._send_channels_to_property_inspector(channels)
 
     def _configured_percentage_text(self) -> str | None:
@@ -725,6 +865,14 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def _is_encoder(self) -> bool:
         return self._controller in {Controller.KNOB, Controller.ENCODER}
 
+    @property
+    def _is_touchbar(self) -> bool:
+        return self._controller is Controller.SECONDARY_SCREEN
+
+    @property
+    def _uses_level_meter(self) -> bool:
+        return self._is_encoder or self._is_touchbar
+
     def _show_volume_preview(self) -> None:
         if self.settings.style in {
             ChannelControlStyle.LEVEL_METER,
@@ -750,7 +898,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         wave_link = self._wave_link
         if wave_link is not None:
             channel, channel_mix = self._resolve_selection(wave_link.channels)
-            self._set_encoder_feedback(channel, channel_mix)
+            self._set_display_feedback(channel, channel_mix)
         timer.start()
 
     def _finish_volume_preview(self, generation: int | None = None) -> None:
@@ -768,7 +916,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         wave_link = self._wave_link
         if wave_link is not None:
             channel, channel_mix = self._resolve_selection(wave_link.channels)
-            self._set_encoder_feedback(channel, channel_mix)
+            self._set_display_feedback(channel, channel_mix)
 
     def _cancel_volume_preview(self) -> None:
         self._volume_preview_generation += 1
@@ -785,12 +933,12 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             return "volume"
         return "volume" if self._volume_preview_active else "meter"
 
-    def _set_encoder_feedback(
+    def _set_display_feedback(
         self,
         channel: ChannelState | None,
         channel_mix: ChannelMixState | None,
     ) -> None:
-        if not self._is_encoder:
+        if not self._uses_level_meter:
             return
         if channel is None:
             name = "Wave Link"
@@ -829,9 +977,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             level = channel_mix.level
             is_muted = channel_mix.is_muted
 
-        scale_kind = self._encoder_scale_kind()
-        scale_value = level if scale_kind == "volume" else self._level_meter
-        feedback_key = (
+        common_feedback_key = (
             image,
             name,
             mix_image,
@@ -839,15 +985,18 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             mix_id,
             mix_name,
             round(level, 2),
-            scale_kind,
-            round(scale_value, 2),
             is_muted,
         )
-        if feedback_key == self._last_encoder_feedback:
-            return
-        self._last_encoder_feedback = feedback_key
-        self.set_image(
-            _render_encoder_image(
+
+        if self._is_encoder:
+            scale_kind = self._encoder_scale_kind()
+            scale_value = level if scale_kind == "volume" else self._level_meter
+            feedback_key = (
+                *common_feedback_key,
+                scale_kind,
+                round(scale_value, 2),
+            )
+            image_data = _render_encoder_image(
                 image,
                 name,
                 mix_image,
@@ -859,7 +1008,29 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                 scale_kind,
                 is_muted,
             )
-        )
+        else:
+            feedback_key = (
+                *common_feedback_key,
+                round(self._level_meter, 2),
+                self.settings.style,
+            )
+            image_data = _render_touchbar_image(
+                image,
+                name,
+                mix_image,
+                mix_image_name,
+                mix_id,
+                mix_name,
+                level,
+                self._level_meter,
+                is_muted,
+                self.settings.style,
+            )
+
+        if feedback_key == self._last_display_feedback:
+            return
+        self._last_display_feedback = feedback_key
+        self.set_image(image_data)
 
     def _send_channels_to_property_inspector(
         self,

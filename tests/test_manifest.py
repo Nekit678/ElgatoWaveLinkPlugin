@@ -63,6 +63,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("settings.set", javascript)
         self.assertIn("settings.adjust", javascript)
         self.assertIn('controller === "Knob"', javascript)
+        self.assertIn('controller === "SecondaryScreen"', javascript)
         self.assertIn('"level-meter-and-volume-slider"', javascript)
         self.assertIn('"level-meter"', javascript)
         self.assertIn('"volume-slider"', javascript)
@@ -94,6 +95,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(action["Name"], "Channel Level")
         self.assertEqual(action["Icon"], "assets/channel-level.svg")
         self.assertEqual(len(action["States"]), 2)
+        self.assertEqual(action["Controllers"], ["Keypad", "Knob", "SecondaryScreen"])
 
     def test_action_uuids_are_valid_and_namespaced(self) -> None:
         actions = self.manifest["Actions"]

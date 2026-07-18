@@ -788,12 +788,50 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn("M16 4.66666", monitor_image)
         self.assertIn("M7.0433 5.62917", stream_image)
 
-    def test_secondary_screen_does_not_receive_keypad_image(self) -> None:
+    def test_secondary_screen_receives_custom_touchbar_feedback(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
 
         action.on_will_appear(self.will_appear_event(Controller.SECONDARY_SCREEN))
 
-        self.assertEqual(self.messages("setImage"), [])
+        rendered_image = self.rendered_image()
+        self.assertIn('width="800" height="100"', rendered_image)
+        self.assertIn('data-touchbar="true"', rendered_image)
+        self.assertIn('data-scale-mode="combined"', rendered_image)
+        self.assertIn('data-level-meter="true" data-scale-value="0"', rendered_image)
+        self.assertIn('data-volume-marker="true" data-volume-value="75"', rendered_image)
+        self.assertIn("M16 4.66666", rendered_image)
+        self.assertIn(">Microphone</text>", rendered_image)
+        self.assertIn(">Monitor Mix</text>", rendered_image)
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
+
+        message_count = len(self.messages("setImage"))
+        self.wave_link.publish_meter("microphone", "stream", 0.92)
+        self.assertEqual(len(self.messages("setImage")), message_count)
+
+        self.wave_link.publish_meter("microphone", "monitor", 0.64)
+        meter_image = self.rendered_image()
+        self.assertIn('data-scale-value="64"', meter_image)
+        self.assertIn('x="340" y="53" width="192" height="10"', meter_image)
+
+        action.on_touch_tap(self.touch_tap_event())
+        self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
+
+    def test_secondary_screen_can_show_only_volume(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "style": "volume-slider",
+            }
+        )
+
+        action.on_will_appear(self.will_appear_event(Controller.SECONDARY_SCREEN))
+
+        rendered_image = self.rendered_image()
+        self.assertIn('data-scale-mode="volume"', rendered_image)
+        self.assertNotIn('data-level-meter="true"', rendered_image)
+        self.assertIn('data-volume-slider="true" data-scale-value="75"', rendered_image)
+        self.assertIn('x="340" y="53" width="225" height="10"', rendered_image)
 
     def test_disappearance_unsubscribes_from_channel_events(self) -> None:
         action = self.create_action()
@@ -813,26 +851,28 @@ class ChannelControlActionTests(unittest.TestCase):
 
         self.assertNotIn(action._on_channels_changed, self.wave_link.listeners)
 
-    def test_encoder_disappearance_unsubscribes_from_meter_events(self) -> None:
-        action = self.create_action()
-        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+    def test_level_displays_unsubscribe_from_meter_events(self) -> None:
+        for controller in (Controller.KNOB, Controller.SECONDARY_SCREEN):
+            with self.subTest(controller=controller):
+                action = self.create_action()
+                action.on_will_appear(self.will_appear_event(controller))
 
-        action.on_will_disappear(
-            WillDisappearEvent(
-                action=ACTION_UUID,
-                context="context",
-                device="device-uuid",
-                settings={},
-                coordinates=Coordinates(0, 0),
-                controller=Controller.KNOB,
-                is_in_multi_action=False,
-            )
-        )
+                action.on_will_disappear(
+                    WillDisappearEvent(
+                        action=ACTION_UUID,
+                        context="context",
+                        device="device-uuid",
+                        settings={},
+                        coordinates=Coordinates(0, 0),
+                        controller=controller,
+                        is_in_multi_action=False,
+                    )
+                )
 
-        self.assertNotIn(
-            action._on_channel_meter_changed,
-            self.wave_link.meter_listeners,
-        )
+                self.assertNotIn(
+                    action._on_channel_meter_changed,
+                    self.wave_link.meter_listeners,
+                )
 
 
 if __name__ == "__main__":

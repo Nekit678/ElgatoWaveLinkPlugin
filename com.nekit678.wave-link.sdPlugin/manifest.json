@@ -24,7 +24,8 @@
       "SupportedInMultiActions": false,
       "Controllers": [
         "Keypad",
-        "Knob"
+        "Knob",
+        "SecondaryScreen"
       ]
     }
   ],

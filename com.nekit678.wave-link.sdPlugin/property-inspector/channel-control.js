@@ -22,6 +22,7 @@
   let settings = {};
   let availableChannels = [];
   let isEncoder = false;
+  let isTouchBar = false;
 
   const buttonStyles = [
     ["static", "Static"],
@@ -50,7 +51,7 @@
   }
 
   function renderStyleOptions(selectedStyle) {
-    const styles = isEncoder ? encoderStyles : buttonStyles;
+    const styles = isEncoder || isTouchBar ? encoderStyles : buttonStyles;
     style.replaceChildren();
     for (const [value, label] of styles) {
       const option = document.createElement("option");
@@ -88,11 +89,11 @@
       adjustMax.textContent = "10%";
     }
     renderStyleOptions(settings.style);
-    typeField.hidden = isEncoder;
-    setField.hidden = isEncoder || type !== "set";
-    fadingField.hidden = isEncoder || type !== "set";
-    adjustField.hidden = !isEncoder && type !== "adjust";
-    styleField.hidden = !isEncoder && type !== "adjust";
+    typeField.hidden = isEncoder || isTouchBar;
+    setField.hidden = isEncoder || isTouchBar || type !== "set";
+    fadingField.hidden = isEncoder || isTouchBar || type !== "set";
+    adjustField.hidden = isTouchBar || (!isEncoder && type !== "adjust");
+    styleField.hidden = !(isEncoder || isTouchBar) && type !== "adjust";
     updateRangeLabels();
     updateStatus();
   }
@@ -120,6 +121,10 @@
     }
     if (isEncoder) {
       status.textContent = "Turn to adjust volume; press the dial or screen to mute or unmute.";
+      return;
+    }
+    if (isTouchBar) {
+      status.textContent = "Tap the Touch Bar to mute or unmute; the scale shows level and volume.";
       return;
     }
     if (selectedType() === "set") {
@@ -226,6 +231,7 @@
     settings = client.settings;
     const controller = client.actionInfo.payload?.controller;
     isEncoder = controller === "Knob" || controller === "Encoder";
+    isTouchBar = controller === "SecondaryScreen";
     renderSettings();
     client.sendToPlugin({ event: "getChannels" });
   });
