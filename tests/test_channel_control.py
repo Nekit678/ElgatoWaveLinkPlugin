@@ -292,6 +292,8 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('transform="translate(21 85) scale(0.875)"', rendered_image)
         self.assertNotIn('<svg x="21"', rendered_image)
         self.assertIn(">75%</text>", rendered_image)
+        self.assertIn('data-control-type="mute"', rendered_image)
+        self.assertIn(">MUTE</text>", rendered_image)
         self.assertIn('stroke="#7A7D82"', rendered_image)
         self.assertIn('stroke-width="8"', rendered_image)
         self.assertIn("xmlns:xlink=", rendered_image)
@@ -365,6 +367,8 @@ class ChannelControlActionTests(unittest.TestCase):
             [("microphone", "monitor", 0.35, 1.5)],
         )
         self.assertIn(">35%</text>", self.rendered_image())
+        self.assertIn('data-control-type="set"', self.rendered_image())
+        self.assertIn(">SET</text>", self.rendered_image())
 
     def test_adjust_key_changes_level_by_configured_amount(self) -> None:
         action = self.create_action(
@@ -385,6 +389,8 @@ class ChannelControlActionTests(unittest.TestCase):
             [("microphone", "monitor", -0.1)],
         )
         self.assertIn(">-10%</text>", self.rendered_image())
+        self.assertIn('data-control-type="adjust"', self.rendered_image())
+        self.assertIn(">ADJ</text>", self.rendered_image())
 
     def test_dynamic_adjust_style_displays_current_level(self) -> None:
         action = self.create_action(

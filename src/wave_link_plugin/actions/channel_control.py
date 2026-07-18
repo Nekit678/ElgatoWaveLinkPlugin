@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 _MAX_CHANNEL_IMAGE_BYTES = 512 * 1024
 _UNMUTED_BORDER = "#7A7D82"
 _MUTED_BORDER = "#FF3C4E"
+_CONTROL_BADGES = {
+    ChannelControlType.MUTE: ("MUTE", "#59616E"),
+    ChannelControlType.SET: ("SET", "#087DEA"),
+    ChannelControlType.ADJUST: ("ADJ", "#7A5AF8"),
+}
 _MIX_ICON_FILES = {
     "mixes": "mixes.svg",
     "all": "all.svg",
@@ -188,6 +193,7 @@ def _render_channel_mix_image(
     level: float,
     is_muted: bool,
     percentage_text: str | None = None,
+    control_type: ChannelControlType = ChannelControlType.MUTE,
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
@@ -202,6 +208,16 @@ def _render_channel_mix_image(
             ' x="37" y="20" width="54" height="54"'
             ' preserveAspectRatio="xMidYMid meet"/>\n'
         )
+
+    badge_label, badge_color = _CONTROL_BADGES[control_type]
+    control_badge = (
+        f'  <g data-control-type="{control_type.value}">\n'
+        '    <rect x="73" y="14" width="43" height="19" rx="9.5"'
+        f' fill="{badge_color}" stroke="#111318" stroke-width="2"/>\n'
+        '    <text x="94.5" y="27" fill="#FFFFFF" font-family="Arial, sans-serif"'
+        f' font-size="9" font-weight="700" text-anchor="middle">{badge_label}</text>\n'
+        "  </g>\n"
+    )
 
     border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
     detail_color = _MUTED_BORDER if is_muted else "#C7C9CC"
@@ -232,7 +248,7 @@ def _render_channel_mix_image(
         '  <rect x="5" y="5" width="118" height="118" rx="12"'
         f' fill="#111318" fill-opacity="0.35" stroke="{border}"'
         ' stroke-width="8"/>\n'
-        f"{channel_icon}{mix_icon}"
+        f"{channel_icon}{control_badge}{mix_icon}"
         f'  <text x="106" y="107" fill="{detail_color}" font-family="Arial, sans-serif"'
         f' font-size="20" font-weight="700" text-anchor="end">'
         f"{escape(percentage_text)}</text>\n"
@@ -380,6 +396,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     0.0,
                     True,
                     self._configured_percentage_text(),
+                    self.settings.control_type,
                 )
             )
             self._send_channels_to_property_inspector(channels)
@@ -398,6 +415,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     0.0,
                     True,
                     self._configured_percentage_text(),
+                    self.settings.control_type,
                 )
             )
         else:
@@ -412,6 +430,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     channel_mix.level,
                     channel_mix.is_muted,
                     self._configured_percentage_text(),
+                    self.settings.control_type,
                 )
             )
         self._send_channels_to_property_inspector(channels)
