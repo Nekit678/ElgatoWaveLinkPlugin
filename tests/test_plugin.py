@@ -7,6 +7,16 @@ from wave_link_plugin.__main__ import main
 from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.contracts import StreamDockListener
 from wave_link_plugin.plugin import Plugin
+from wave_link_plugin.stream_dock_messages import (
+    GetGlobalSettingsCommand,
+    KeyDownEvent,
+    RegisterPluginCommand,
+    TitleAlignment,
+    TitleParameters,
+    TitleParametersDidChangeEvent,
+    TouchTapEvent,
+    WillAppearEvent,
+)
 
 
 class PluginActionLifecycleTests(unittest.TestCase):
@@ -26,16 +36,16 @@ class PluginActionLifecycleTests(unittest.TestCase):
             stream_dock=stream_dock,
             wave_link=wave_link,
         )
-        payload = {"settings": {"channelId": "microphone"}}
-
-        plugin._create_action(
-            {"action": "com.nekit678.wave-link.channel-control"},
-            "context",
-            payload,
+        event = WillAppearEvent(
+            action="com.nekit678.wave-link.channel-control",
+            context="context",
+            settings={"channelId": "microphone"},
         )
 
+        plugin.on_stream_dock_event(event)
+
         self.assertIs(plugin.actions["context"], action)
-        action.on_will_appear.assert_called_once_with(payload)
+        action.on_will_appear.assert_called_once_with(event)
         stream_dock.set_listener.assert_called_once_with(plugin)
 
     def test_connection_registration_uses_stream_dock_boundary(self) -> None:
@@ -53,10 +63,73 @@ class PluginActionLifecycleTests(unittest.TestCase):
         self.assertEqual(
             stream_dock.send.call_args_list,
             [
-                call({"event": "registerPlugin", "uuid": "plugin-uuid"}),
-                call({"event": "getGlobalSettings", "context": "plugin-uuid"}),
+                call(RegisterPluginCommand("registerPlugin", "plugin-uuid")),
+                call(GetGlobalSettingsCommand("plugin-uuid")),
             ],
         )
+
+    def test_dispatches_event_object_to_its_action(self) -> None:
+        plugin = Plugin(
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info={},
+            stream_dock=Mock(),
+            wave_link=Mock(),
+        )
+        action = Mock()
+        plugin.actions["context"] = action
+        event = KeyDownEvent(action="action-uuid", context="context")
+
+        plugin.on_stream_dock_event(event)
+
+        action.on_key_down.assert_called_once_with(event)
+
+    def test_dispatches_touch_tap_to_its_action(self) -> None:
+        plugin = Plugin(
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info={},
+            stream_dock=Mock(),
+            wave_link=Mock(),
+        )
+        action = Mock()
+        plugin.actions["context"] = action
+        event = TouchTapEvent(action="action-uuid", context="context")
+
+        plugin.on_stream_dock_event(event)
+
+        action.on_touch_tap.assert_called_once_with(event)
+
+    def test_dispatches_mirabox_title_event_to_its_action(self) -> None:
+        plugin = Plugin(
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info={},
+            stream_dock=Mock(),
+            wave_link=Mock(),
+        )
+        action = Mock()
+        plugin.actions["context"] = action
+        event = TitleParametersDidChangeEvent(
+            action="action-uuid",
+            context="context",
+            title="Microphone",
+            title_parameters=TitleParameters(
+                font_family="Arial",
+                font_size=12,
+                font_style="Regular",
+                font_underline=False,
+                show_title=True,
+                alignment=TitleAlignment.BOTTOM,
+                color="#ffffff",
+            ),
+        )
+
+        plugin.on_stream_dock_event(event)
+
+        self.assertEqual(action.title, "Microphone")
+        self.assertEqual(action.title_parameters, event.title_parameters)
+        action.on_title_parameters_did_change.assert_called_once_with(event)
 
     def test_lifecycle_uses_injected_connections(self) -> None:
         stream_dock = Mock()

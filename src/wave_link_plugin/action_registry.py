@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 from .action import Action
 from .contracts import ActionDependencies
+from .stream_dock_messages import JsonObject
 
 ActionType = type[Action]
 
@@ -26,7 +26,7 @@ def register_action(action_uuid: str) -> Callable[[ActionType], ActionType]:
 def create_action(
     action_uuid: str,
     context: str,
-    settings: dict[str, Any],
+    settings: JsonObject,
     dependencies: ActionDependencies,
 ) -> Action | None:
     action_type = _ACTION_TYPES.get(action_uuid)

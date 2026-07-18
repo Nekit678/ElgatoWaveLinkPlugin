@@ -12,7 +12,18 @@ from typing import Any
 
 from ..action import Action
 from ..action_registry import register_action
-from ..contracts import ActionDependencies, ChannelMixState, ChannelState
+from ..contracts import ActionDependencies, ChannelMixState, ChannelState, WaveLinkPort
+from ..stream_dock_messages import (
+    Controller,
+    DialDownEvent,
+    DidReceiveSettingsEvent,
+    JsonObject,
+    KeyDownEvent,
+    PropertyInspectorDidAppearEvent,
+    SendToPluginEvent,
+    WillAppearEvent,
+    WillDisappearEvent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -225,51 +236,56 @@ class ChannelControlAction(Action):
         self,
         action: str,
         context: str,
-        settings: dict[str, Any],
+        settings: JsonObject,
         dependencies: ActionDependencies,
     ) -> None:
         super().__init__(action, context, settings, dependencies)
         self._wave_link_service = dependencies.wave_link
+        self._wave_link: WaveLinkPort | None = None
+        self._controller = Controller.KEYPAD
 
-    def on_will_appear(self, payload: dict[str, Any]) -> None:
-        self._controller = payload.get("controller", "Keypad")
+    def on_will_appear(self, event: WillAppearEvent) -> None:
+        self._controller = event.controller or Controller.KEYPAD
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         self._apply_channels(self._wave_link.channels)
         self._watch(self._wave_link.refresh_channels(), "refresh Wave Link channels")
 
-    def on_will_disappear(self) -> None:
-        wave_link = getattr(self, "_wave_link", None)
+    def on_will_disappear(self, _event: WillDisappearEvent | None = None) -> None:
+        wave_link = self._wave_link
         if wave_link is not None:
             self._wave_link = None
             wave_link.remove_channel_listener(self._on_channels_changed)
 
-    def on_key_down(self, _payload: dict[str, Any]) -> None:
+    def on_key_down(self, _event: KeyDownEvent) -> None:
         self._toggle_mute()
 
-    def on_dial_down(self, _payload: dict[str, Any]) -> None:
+    def on_dial_down(self, _event: DialDownEvent) -> None:
         self._toggle_mute()
 
-    def on_did_receive_settings(self, _settings: dict[str, Any]) -> None:
-        wave_link = getattr(self, "_wave_link", None)
+    def on_did_receive_settings(self, _event: DidReceiveSettingsEvent) -> None:
+        wave_link = self._wave_link
         if wave_link is None:
             return
         self._apply_channels(wave_link.channels)
         self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
 
-    def on_property_inspector_did_appear(self, _payload: dict[str, Any]) -> None:
+    def on_property_inspector_did_appear(
+        self,
+        _event: PropertyInspectorDidAppearEvent,
+    ) -> None:
         self._send_channels_to_property_inspector()
 
-    def on_send_to_plugin(self, payload: dict[str, Any]) -> None:
-        if payload.get("event") != "getChannels":
+    def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
+        if event.message.name != "getChannels":
             return
         self._send_channels_to_property_inspector()
-        wave_link = getattr(self, "_wave_link", None)
+        wave_link = self._wave_link
         if wave_link is not None:
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
 
     def _toggle_mute(self) -> None:
-        wave_link = getattr(self, "_wave_link", None)
+        wave_link = self._wave_link
         if wave_link is None:
             self.show_alert()
             return
@@ -286,7 +302,7 @@ class ChannelControlAction(Action):
         )
 
     def _on_channels_changed(self, channels: tuple[ChannelState, ...]) -> None:
-        if getattr(self, "_wave_link", None) is None:
+        if self._wave_link is None:
             return
         self._apply_channels(channels)
 
@@ -356,7 +372,7 @@ class ChannelControlAction(Action):
         return channel, channel_mix
 
     def _set_key_image(self, image: str) -> None:
-        if getattr(self, "_controller", "Keypad") not in {"Encoder", "Knob"}:
+        if self._controller is Controller.KEYPAD:
             self.set_image(image)
 
     def _send_channels_to_property_inspector(
@@ -364,7 +380,7 @@ class ChannelControlAction(Action):
         channels: tuple[ChannelState, ...] | None = None,
     ) -> None:
         if channels is None:
-            wave_link = getattr(self, "_wave_link", None)
+            wave_link = self._wave_link
             channels = wave_link.channels if wave_link is not None else ()
         self.send_to_property_inspector(
             {

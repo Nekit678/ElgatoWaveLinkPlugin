@@ -1,8 +1,40 @@
 from __future__ import annotations
 
-from typing import Any
-
 from .contracts import ActionDependencies
+from .stream_dock_messages import (
+    ApplicationDidLaunchEvent,
+    ApplicationDidTerminateEvent,
+    DeviceDidConnectEvent,
+    DeviceDidDisconnectEvent,
+    DialDownEvent,
+    DialRotateEvent,
+    DialUpEvent,
+    DidReceiveGlobalSettingsEvent,
+    DidReceiveSettingsEvent,
+    GetSettingsCommand,
+    JsonObject,
+    KeyDownEvent,
+    KeyUpEvent,
+    LogMessageCommand,
+    OpenUrlCommand,
+    PropertyInspectorDidAppearEvent,
+    PropertyInspectorDidDisappearEvent,
+    SendToPluginEvent,
+    SendToPropertyInspectorCommand,
+    SetImageCommand,
+    SetSettingsCommand,
+    SetStateCommand,
+    SetTitleCommand,
+    ShowAlertCommand,
+    ShowOkCommand,
+    StreamDockCommand,
+    SystemDidWakeUpEvent,
+    TitleParameters,
+    TitleParametersDidChangeEvent,
+    TouchTapEvent,
+    WillAppearEvent,
+    WillDisappearEvent,
+)
 
 
 class Action:
@@ -12,69 +44,130 @@ class Action:
         self,
         action: str,
         context: str,
-        settings: dict[str, Any],
+        settings: JsonObject,
         dependencies: ActionDependencies,
     ) -> None:
         self.action = action
         self.context = context
         self.settings = settings
+        self.title = ""
+        self.title_parameters: TitleParameters | None = None
         self._stream_dock = dependencies.stream_dock
 
-    def _send(self, message: dict[str, Any]) -> None:
-        self._stream_dock.send(message)
+    def _send(self, command: StreamDockCommand) -> None:
+        self._stream_dock.send(command)
 
-    def send_to_property_inspector(self, payload: Any) -> None:
+    def send_to_property_inspector(self, payload: JsonObject) -> None:
         self._send(
-            {
-                "event": "sendToPropertyInspector",
-                "action": self.action,
-                "context": self.context,
-                "payload": payload,
-            }
+            SendToPropertyInspectorCommand(
+                action=self.action,
+                context=self.context,
+                payload=payload,
+            )
         )
 
     def set_state(self, state: int) -> None:
-        self._send(
-            {
-                "event": "setState",
-                "context": self.context,
-                "payload": {"state": state},
-            }
-        )
+        self._send(SetStateCommand(self.context, state))
 
-    def set_title(self, title: str, *, target: int = 0) -> None:
-        self._send(
-            {
-                "event": "setTitle",
-                "context": self.context,
-                "payload": {"title": title, "target": target},
-            }
-        )
+    def set_title(
+        self,
+        title: str,
+        *,
+        target: int = 0,
+        state: int | None = None,
+    ) -> None:
+        self._send(SetTitleCommand(self.context, title, target, state))
 
-    def set_settings(self, settings: dict[str, Any]) -> None:
+    def set_settings(self, settings: JsonObject) -> None:
         self.settings = settings
-        self._send(
-            {
-                "event": "setSettings",
-                "context": self.context,
-                "payload": settings,
-            }
-        )
+        self._send(SetSettingsCommand(self.context, settings))
 
-    def set_image(self, image: str, *, target: int = 0) -> None:
-        self._send(
-            {
-                "event": "setImage",
-                "context": self.context,
-                "payload": {"image": image, "target": target},
-            }
-        )
+    def get_settings(self) -> None:
+        self._send(GetSettingsCommand(self.context))
+
+    def set_image(
+        self,
+        image: str,
+        *,
+        target: int = 0,
+        state: int | None = None,
+    ) -> None:
+        self._send(SetImageCommand(self.context, image, target, state))
 
     def show_ok(self) -> None:
-        self._send({"event": "showOk", "context": self.context})
+        self._send(ShowOkCommand(self.context))
 
     def show_alert(self) -> None:
-        self._send({"event": "showAlert", "context": self.context})
+        self._send(ShowAlertCommand(self.context))
 
     def open_url(self, url: str) -> None:
-        self._send({"event": "openUrl", "payload": {"url": url}})
+        self._send(OpenUrlCommand(url))
+
+    def log_message(self, message: str) -> None:
+        self._send(LogMessageCommand(message))
+
+    def on_will_appear(self, _event: WillAppearEvent) -> None:
+        pass
+
+    def on_will_disappear(self, _event: WillDisappearEvent | None = None) -> None:
+        pass
+
+    def on_did_receive_settings(self, _event: DidReceiveSettingsEvent) -> None:
+        pass
+
+    def on_did_receive_global_settings(self, _event: DidReceiveGlobalSettingsEvent) -> None:
+        pass
+
+    def on_title_parameters_did_change(
+        self,
+        _event: TitleParametersDidChangeEvent,
+    ) -> None:
+        pass
+
+    def on_key_down(self, _event: KeyDownEvent) -> None:
+        pass
+
+    def on_key_up(self, _event: KeyUpEvent) -> None:
+        pass
+
+    def on_touch_tap(self, _event: TouchTapEvent) -> None:
+        pass
+
+    def on_dial_down(self, _event: DialDownEvent) -> None:
+        pass
+
+    def on_dial_up(self, _event: DialUpEvent) -> None:
+        pass
+
+    def on_dial_rotate(self, _event: DialRotateEvent) -> None:
+        pass
+
+    def on_property_inspector_did_appear(
+        self,
+        _event: PropertyInspectorDidAppearEvent,
+    ) -> None:
+        pass
+
+    def on_property_inspector_did_disappear(
+        self,
+        _event: PropertyInspectorDidDisappearEvent,
+    ) -> None:
+        pass
+
+    def on_send_to_plugin(self, _event: SendToPluginEvent) -> None:
+        pass
+
+    def on_device_did_connect(self, _event: DeviceDidConnectEvent) -> None:
+        pass
+
+    def on_device_did_disconnect(self, _event: DeviceDidDisconnectEvent) -> None:
+        pass
+
+    def on_application_did_launch(self, _event: ApplicationDidLaunchEvent) -> None:
+        pass
+
+    def on_application_did_terminate(self, _event: ApplicationDidTerminateEvent) -> None:
+        pass
+
+    def on_system_did_wake_up(self, _event: SystemDidWakeUpEvent) -> None:
+        pass

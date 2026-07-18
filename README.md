@@ -18,6 +18,9 @@
 
 - `contracts.py` содержит контракты транспорта Stream Dock, сервиса Wave Link и
   общую модель канала;
+- `stream_dock_messages.py` содержит объектные модели событий и команд согласно
+  разделам [Received Events](https://sdk.key123.vip/en/guide/events-received.html)
+  и [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
 - `stream_dock.py` изолирует WebSocket и преобразование JSON-сообщений;
 - `plugin.py` управляет жизненным циклом и маршрутизирует события;
 - `actions/` содержит сценарии конкретных действий;

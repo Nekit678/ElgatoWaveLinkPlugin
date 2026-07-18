@@ -7,6 +7,17 @@ from typing import Any
 
 from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
+from wave_link_plugin.stream_dock_messages import (
+    Controller,
+    DialDownEvent,
+    DidReceiveSettingsEvent,
+    JsonObject,
+    KeyDownEvent,
+    PropertyInspectorDidAppearEvent,
+    StreamDockCommand,
+    WillAppearEvent,
+    WillDisappearEvent,
+)
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MICROPHONE_IMAGE = (
@@ -27,10 +38,10 @@ def completed_future(result: Any = None, error: Exception | None = None) -> Futu
 
 class FakeStreamDockSender:
     def __init__(self) -> None:
-        self.messages: list[dict[str, Any]] = []
+        self.messages: list[JsonObject] = []
 
-    def send(self, message: dict[str, Any]) -> None:
-        self.messages.append(message)
+    def send(self, command: StreamDockCommand) -> None:
+        self.messages.append(command.to_wire())
 
 
 class FakeWaveLinkService:
@@ -129,6 +140,22 @@ class ChannelControlActionTests(unittest.TestCase):
             self.dependencies,
         )
 
+    @staticmethod
+    def will_appear_event(controller: Controller | None = None) -> WillAppearEvent:
+        return WillAppearEvent(
+            action=ACTION_UUID,
+            context="context",
+            controller=controller,
+        )
+
+    @staticmethod
+    def key_down_event() -> KeyDownEvent:
+        return KeyDownEvent(action=ACTION_UUID, context="context")
+
+    @staticmethod
+    def dial_down_event() -> DialDownEvent:
+        return DialDownEvent(action=ACTION_UUID, context="context")
+
     def messages(self, event: str) -> list[dict[str, Any]]:
         return [message for message in self.stream_dock.messages if message["event"] == event]
 
@@ -141,7 +168,7 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_appearance_selects_first_channel_and_mix_and_displays_pair(self) -> None:
         action = self.create_action()
 
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         self.assertEqual(action.settings["channelId"], "microphone")
         self.assertEqual(action.settings["mixId"], "monitor")
@@ -163,7 +190,7 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_selected_pair_uses_mix_mute_and_level(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "stream"})
 
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         rendered_image = self.rendered_image()
         self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", rendered_image)
@@ -175,11 +202,17 @@ class ChannelControlActionTests(unittest.TestCase):
 
     def test_settings_change_updates_mix_icon(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
         monitor_image = self.rendered_image()
 
         action.settings = {"channelId": "microphone", "mixId": "stream"}
-        action.on_did_receive_settings(action.settings)
+        action.on_did_receive_settings(
+            DidReceiveSettingsEvent(
+                action=ACTION_UUID,
+                context="context",
+                settings=action.settings,
+            )
+        )
 
         stream_image = self.rendered_image()
         self.assertNotEqual(stream_image, monitor_image)
@@ -188,10 +221,10 @@ class ChannelControlActionTests(unittest.TestCase):
 
     def test_key_and_dial_toggle_the_configured_pair(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
-        action.on_key_down({})
-        action.on_dial_down({})
+        action.on_key_down(self.key_down_event())
+        action.on_dial_down(self.dial_down_event())
 
         self.assertEqual(
             self.wave_link.toggled_pairs,
@@ -200,7 +233,7 @@ class ChannelControlActionTests(unittest.TestCase):
 
     def test_channel_event_updates_pair_mute_and_level(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         self.wave_link.publish(
             (
@@ -241,7 +274,7 @@ class ChannelControlActionTests(unittest.TestCase):
         )
         action = self.create_action()
 
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         rendered_image = self.rendered_image()
         self.assertIn('stroke="#7A7D82"', rendered_image)
@@ -251,7 +284,7 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_missing_channel_falls_back_to_first_available_channel(self) -> None:
         action = self.create_action({"channelId": "removed", "mixId": "removed", "other": "value"})
 
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         self.assertEqual(
             action.settings,
@@ -261,25 +294,27 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_missing_mix_falls_back_to_first_mix_for_selected_channel(self) -> None:
         action = self.create_action({"channelId": "music", "mixId": "removed"})
 
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         self.assertEqual(action.settings, {"channelId": "music", "mixId": "stream"})
 
     def test_toggle_failure_shows_alert(self) -> None:
         self.wave_link.toggle_error = ConnectionError("Wave Link is offline")
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
         with self.assertLogs("wave_link_plugin.actions.channel_control", level="WARNING"):
-            action.on_key_down({})
+            action.on_key_down(self.key_down_event())
 
         self.assertEqual(len(self.messages("showAlert")), 1)
 
     def test_property_inspector_receives_only_mixes_available_for_each_channel(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
-        action.on_property_inspector_did_appear({})
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(action=ACTION_UUID, context="context")
+        )
 
         payload = self.messages("sendToPropertyInspector")[-1]["payload"]
         self.assertEqual(
@@ -298,15 +333,22 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_knob_does_not_receive_keypad_image(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
 
-        action.on_will_appear({"controller": "Knob"})
+        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+
+        self.assertEqual(self.messages("setImage"), [])
+
+    def test_secondary_screen_does_not_receive_keypad_image(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+
+        action.on_will_appear(self.will_appear_event(Controller.SECONDARY_SCREEN))
 
         self.assertEqual(self.messages("setImage"), [])
 
     def test_disappearance_unsubscribes_from_channel_events(self) -> None:
         action = self.create_action()
-        action.on_will_appear({})
+        action.on_will_appear(self.will_appear_event())
 
-        action.on_will_disappear()
+        action.on_will_disappear(WillDisappearEvent(action=ACTION_UUID, context="context"))
 
         self.assertNotIn(action._on_channels_changed, self.wave_link.listeners)
 

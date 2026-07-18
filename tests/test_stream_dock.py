@@ -6,6 +6,235 @@ from unittest.mock import Mock, patch
 
 from wave_link_plugin.contracts import StreamDockConnection
 from wave_link_plugin.stream_dock import WebSocketStreamDockConnection
+from wave_link_plugin.stream_dock_messages import (
+    Controller,
+    Coordinates,
+    DeviceDidDisconnectEvent,
+    DeviceInfo,
+    DeviceSize,
+    DialRotateEvent,
+    GetSettingsCommand,
+    KeyDownEvent,
+    LogMessageCommand,
+    PropertyInspectorMessage,
+    SendToPluginEvent,
+    SetTitleCommand,
+    TitleAlignment,
+    TitleParameters,
+    TitleParametersDidChangeEvent,
+    TouchTapEvent,
+    WillAppearEvent,
+    parse_stream_dock_event,
+)
+
+
+class StreamDockEventParsingTests(unittest.TestCase):
+    def test_builds_dial_event_with_typed_payload_fields(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "dialRotate",
+                "action": "action-uuid",
+                "context": "dial",
+                "device": "device-uuid",
+                "payload": {
+                    "coordinates": {"column": 2, "row": 0},
+                    "settings": {"channelId": "microphone"},
+                    "ticks": -3,
+                    "pressed": True,
+                },
+            }
+        )
+
+        self.assertEqual(
+            event,
+            DialRotateEvent(
+                action="action-uuid",
+                context="dial",
+                device="device-uuid",
+                coordinates=Coordinates(2, 0),
+                settings={"channelId": "microphone"},
+                ticks=-3,
+                pressed=True,
+            ),
+        )
+
+    def test_wraps_property_inspector_message(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "sendToPlugin",
+                "action": "action-uuid",
+                "context": "button",
+                "payload": {"event": "getChannels", "requestId": 7},
+            }
+        )
+
+        self.assertEqual(
+            event,
+            SendToPluginEvent(
+                action="action-uuid",
+                context="button",
+                message=PropertyInspectorMessage(
+                    name="getChannels",
+                    value={"event": "getChannels", "requestId": 7},
+                ),
+            ),
+        )
+
+    def test_parses_touch_tap_from_mirabox_sdk(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "touchTap",
+                "action": "action-uuid",
+                "context": "touch",
+                "device": "device-uuid",
+                "payload": {
+                    "settings": {"channelId": "microphone"},
+                    "coordinates": {"column": 1, "row": 0},
+                    "state": 0,
+                    "userDesiredState": 1,
+                    "isInMultiAction": False,
+                },
+            }
+        )
+
+        self.assertEqual(
+            event,
+            TouchTapEvent(
+                action="action-uuid",
+                context="touch",
+                device="device-uuid",
+                settings={"channelId": "microphone"},
+                coordinates=Coordinates(1, 0),
+                state=0,
+                user_desired_state=1,
+                is_in_multi_action=False,
+            ),
+        )
+
+    def test_parses_mirabox_controller_types(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "willAppear",
+                "action": "action-uuid",
+                "context": "dial",
+                "payload": {"controller": "Knob"},
+            }
+        )
+
+        self.assertEqual(
+            event,
+            WillAppearEvent(
+                action="action-uuid",
+                context="dial",
+                controller=Controller.KNOB,
+            ),
+        )
+
+    def test_builds_title_parameters_event(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "titleParametersDidChange",
+                "action": "action-uuid",
+                "context": "button",
+                "device": "device-uuid",
+                "payload": {
+                    "settings": {"channelId": "microphone"},
+                    "coordinates": {"column": 1, "row": 2},
+                    "state": 0,
+                    "title": "Microphone",
+                    "titleParameters": {
+                        "fontFamily": "Arial",
+                        "fontSize": 12,
+                        "fontStyle": "Bold",
+                        "fontUnderline": False,
+                        "showTitle": True,
+                        "titleAlignment": "bottom",
+                        "titleColor": "#ffffff",
+                    },
+                },
+            }
+        )
+
+        self.assertEqual(
+            event,
+            TitleParametersDidChangeEvent(
+                action="action-uuid",
+                context="button",
+                device="device-uuid",
+                settings={"channelId": "microphone"},
+                coordinates=Coordinates(1, 2),
+                state=0,
+                title="Microphone",
+                title_parameters=TitleParameters(
+                    font_family="Arial",
+                    font_size=12,
+                    font_style="Bold",
+                    font_underline=False,
+                    show_title=True,
+                    alignment=TitleAlignment.BOTTOM,
+                    color="#ffffff",
+                ),
+            ),
+        )
+
+    def test_parses_optional_device_info_on_disconnect(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "deviceDidDisconnect",
+                "device": "device-uuid",
+                "deviceInfo": {
+                    "name": "Stream Dock",
+                    "type": 0,
+                    "size": {"columns": 5, "rows": 3},
+                },
+            }
+        )
+
+        self.assertEqual(
+            event,
+            DeviceDidDisconnectEvent(
+                device="device-uuid",
+                info=DeviceInfo(
+                    name="Stream Dock",
+                    type=0,
+                    size=DeviceSize(columns=5, rows=3),
+                ),
+            ),
+        )
+
+    def test_serializes_optional_title_state(self) -> None:
+        self.assertEqual(
+            SetTitleCommand("button", "Microphone", target=1, state=2).to_wire(),
+            {
+                "event": "setTitle",
+                "context": "button",
+                "payload": {"title": "Microphone", "target": 1, "state": 2},
+            },
+        )
+
+    def test_serializes_remaining_mirabox_sdk_commands(self) -> None:
+        self.assertEqual(
+            GetSettingsCommand("button").to_wire(),
+            {"event": "getSettings", "context": "button"},
+        )
+        self.assertEqual(
+            LogMessageCommand("Channel updated").to_wire(),
+            {"event": "logMessage", "payload": {"message": "Channel updated"}},
+        )
+
+    def test_rejects_unknown_and_incomplete_events(self) -> None:
+        self.assertIsNone(parse_stream_dock_event({"event": "unknown"}))
+        self.assertIsNone(parse_stream_dock_event({"event": "keyDown", "context": "button"}))
+        self.assertIsNone(
+            parse_stream_dock_event(
+                {
+                    "event": "sendToPlugin",
+                    "action": "action-uuid",
+                    "context": "button",
+                    "payload": "not-an-object",
+                }
+            )
+        )
 
 
 class WebSocketStreamDockConnectionTests(unittest.TestCase):
@@ -18,28 +247,41 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         listener = Mock()
         connection = WebSocketStreamDockConnection(12345)
         connection.set_listener(listener)
+        incoming = (
+            '{"event":"keyDown","action":"action-uuid","context":"button",'
+            '"payload":{"controller":"Keypad","settings":{"channelId":"microphone"}}}'
+        )
 
         connection._on_open(web_socket)
         with self.assertLogs("wave_link_plugin.stream_dock", level="INFO") as logs:
-            connection._on_message(web_socket, '{"event":"keyDown","context":"button"}')
-            connection.send({"event": "setTitle", "payload": {"title": "Микрофон"}})
+            connection._on_message(web_socket, incoming)
+            connection.send(SetTitleCommand("button", "Микрофон"))
 
         listener.on_stream_dock_connected.assert_called_once_with()
         listener.on_stream_dock_event.assert_called_once_with(
-            {"event": "keyDown", "context": "button"}
+            KeyDownEvent(
+                action="action-uuid",
+                context="button",
+                controller=Controller.KEYPAD,
+                settings={"channelId": "microphone"},
+            )
         )
         self.assertEqual(
             json.loads(web_socket.send.call_args.args[0]),
-            {"event": "setTitle", "payload": {"title": "Микрофон"}},
+            {
+                "event": "setTitle",
+                "context": "button",
+                "payload": {"title": "Микрофон", "target": 0},
+            },
         )
         self.assertIn(
-            "INFO:wave_link_plugin.stream_dock:Stream Dock -> Plugin: "
-            '{"event":"keyDown","context":"button"}',
+            "INFO:wave_link_plugin.stream_dock:Stream Dock -> Plugin: " + incoming,
             logs.output,
         )
         self.assertIn(
             "INFO:wave_link_plugin.stream_dock:Plugin -> Stream Dock: "
-            '{"event": "setTitle", "payload": {"title": "Микрофон"}}',
+            '{"event": "setTitle", "context": "button", '
+            '"payload": {"title": "Микрофон", "target": 0}}',
             logs.output,
         )
 

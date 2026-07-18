@@ -7,6 +7,10 @@ from typing import Any
 import websocket
 
 from .contracts import StreamDockConnection, StreamDockListener
+from .stream_dock_messages import (
+    StreamDockCommand,
+    parse_stream_dock_event,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,39 +37,40 @@ class WebSocketStreamDockConnection(StreamDockConnection):
     def close(self) -> None:
         self._ws.close()
 
-    def send(self, message: dict[str, Any]) -> None:
-        raw_message = json.dumps(message, ensure_ascii=False)
+    def send(self, command: StreamDockCommand) -> None:
+        raw_message = json.dumps(command.to_wire(), ensure_ascii=False)
         logger.info("Plugin -> Stream Dock: %s", raw_message)
         self._ws.send(raw_message)
 
-    def _on_open(self, _ws: websocket.WebSocketApp) -> None:
+    def _on_open(self, _ws: websocket.WebSocket) -> None:
         logger.info("Connected to Stream Dock")
         listener = self._listener
         if listener is not None:
             listener.on_stream_dock_connected()
 
-    def _on_message(self, _ws: websocket.WebSocketApp, message: str) -> None:
+    def _on_message(self, _ws: websocket.WebSocket, message: Any) -> None:
         logger.info("Stream Dock -> Plugin: %s", message)
         try:
             data = json.loads(message)
         except json.JSONDecodeError:
             logger.warning("Ignoring invalid JSON from Stream Dock")
             return
-        if not isinstance(data, dict):
-            logger.warning("Ignoring a Stream Dock message that is not a JSON object")
+        event = parse_stream_dock_event(data)
+        if event is None:
+            logger.warning("Ignoring an unsupported or malformed Stream Dock event")
             return
 
         listener = self._listener
         if listener is not None:
-            listener.on_stream_dock_event(data)
+            listener.on_stream_dock_event(event)
 
-    def _on_error(self, _ws: websocket.WebSocketApp, error: Any) -> None:
+    def _on_error(self, _ws: websocket.WebSocket, error: Any) -> None:
         logger.error("Stream Dock WebSocket error: %s", error)
 
     def _on_close(
         self,
-        _ws: websocket.WebSocketApp,
-        status_code: int | None,
-        message: str | None,
+        _ws: websocket.WebSocket,
+        status_code: Any,
+        message: Any,
     ) -> None:
         logger.info("Stream Dock connection closed: %s %s", status_code, message or "")

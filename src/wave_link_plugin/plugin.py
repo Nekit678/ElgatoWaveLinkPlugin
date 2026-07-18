@@ -12,27 +12,35 @@ from .contracts import (
     StreamDockListener,
     WaveLinkPort,
 )
+from .stream_dock_messages import (
+    ActionEvent,
+    ApplicationDidLaunchEvent,
+    ApplicationDidTerminateEvent,
+    DeviceDidConnectEvent,
+    DeviceDidDisconnectEvent,
+    DialDownEvent,
+    DialRotateEvent,
+    DialUpEvent,
+    DidReceiveGlobalSettingsEvent,
+    DidReceiveSettingsEvent,
+    GetGlobalSettingsCommand,
+    JsonObject,
+    KeyDownEvent,
+    KeyUpEvent,
+    PropertyInspectorDidAppearEvent,
+    PropertyInspectorDidDisappearEvent,
+    RegisterPluginCommand,
+    SendToPluginEvent,
+    SetGlobalSettingsCommand,
+    StreamDockEvent,
+    SystemDidWakeUpEvent,
+    TitleParametersDidChangeEvent,
+    TouchTapEvent,
+    WillAppearEvent,
+    WillDisappearEvent,
+)
 
 logger = logging.getLogger(__name__)
-
-_CONTEXT_EVENTS = {
-    "keyDown": "on_key_down",
-    "keyUp": "on_key_up",
-    "dialDown": "on_dial_down",
-    "dialUp": "on_dial_up",
-    "dialRotate": "on_dial_rotate",
-    "propertyInspectorDidAppear": "on_property_inspector_did_appear",
-    "propertyInspectorDidDisappear": "on_property_inspector_did_disappear",
-    "sendToPlugin": "on_send_to_plugin",
-}
-
-_GLOBAL_EVENTS = {
-    "deviceDidConnect": "on_device_did_connect",
-    "deviceDidDisconnect": "on_device_did_disconnect",
-    "applicationDidLaunch": "on_application_did_launch",
-    "applicationDidTerminate": "on_application_did_terminate",
-    "systemDidWakeUp": "on_system_did_wake_up",
-}
 
 
 class Plugin(StreamDockListener):
@@ -48,7 +56,7 @@ class Plugin(StreamDockListener):
         wave_link: WaveLinkPort,
     ) -> None:
         self.actions: dict[str, Action] = {}
-        self.global_settings: dict[str, Any] = {}
+        self.global_settings: JsonObject = {}
         self.plugin_uuid = plugin_uuid
         self.register_event = register_event
         self.info = info
@@ -69,141 +77,113 @@ class Plugin(StreamDockListener):
         self._stopped = True
 
         for action in tuple(self.actions.values()):
-            callback = getattr(action, "on_will_disappear", None)
-            if callback is not None:
-                callback()
+            action.on_will_disappear()
         self.actions.clear()
         self.wave_link.stop()
         self.stream_dock.close()
         logger.info("Wave Link plugin stopped")
 
     def on_stream_dock_connected(self) -> None:
-        self.stream_dock.send({"event": self.register_event, "uuid": self.plugin_uuid})
+        self.stream_dock.send(RegisterPluginCommand(self.register_event, self.plugin_uuid))
         self.get_global_settings()
 
-    def on_stream_dock_event(self, data: dict[str, Any]) -> None:
-        event = data.get("event")
-        if not isinstance(event, str):
-            logger.warning("Ignoring Stream Dock message without an event")
-            return
-
+    def on_stream_dock_event(self, event: StreamDockEvent) -> None:
         try:
-            self._dispatch(event, data)
+            self._dispatch(event)
         except Exception:
-            logger.exception("Failed to process Stream Dock event %s", event)
+            logger.exception("Failed to process Stream Dock event %s", event.event)
 
-    def _dispatch(self, event: str, data: dict[str, Any]) -> None:
-        context = data.get("context")
-        payload = data.get("payload")
-        if not isinstance(payload, dict):
-            payload = {}
-
-        if event == "willAppear" and isinstance(context, str):
-            self._create_action(data, context, payload)
+    def _dispatch(self, event: StreamDockEvent) -> None:
+        if isinstance(event, WillAppearEvent):
+            self._create_action(event)
             return
 
-        if event == "willDisappear" and isinstance(context, str):
-            action = self.actions.pop(context, None)
+        if isinstance(event, WillDisappearEvent):
+            action = self.actions.pop(event.context, None)
             if action is not None:
-                callback = getattr(action, "on_will_disappear", None)
-                if callback is not None:
-                    callback()
+                action.on_will_disappear(event)
             return
 
-        if event == "didReceiveGlobalSettings":
-            settings = payload.get("settings") or {}
-            if not isinstance(settings, dict):
-                settings = {}
-            self.global_settings = settings
+        if isinstance(event, DidReceiveGlobalSettingsEvent):
+            self.global_settings = event.settings
             for action in self.actions.values():
-                callback = getattr(action, "on_did_receive_global_settings", None)
-                if callback is not None:
-                    callback(settings)
+                action.on_did_receive_global_settings(event)
             return
 
-        if not isinstance(context, str):
-            self._dispatch_global_event(event, data)
+        if not isinstance(event, ActionEvent):
+            self._dispatch_global_event(event)
             return
 
-        action = self.actions.get(context)
+        action = self.actions.get(event.context)
         if action is None:
             return
 
-        if event == "didReceiveSettings":
-            settings = payload.get("settings") or {}
-            if not isinstance(settings, dict):
-                settings = {}
-            action.settings = settings
-            callback = getattr(action, "on_did_receive_settings", None)
-            if callback is not None:
-                callback(settings)
+        if isinstance(event, DidReceiveSettingsEvent):
+            action.settings = event.settings
+            action.on_did_receive_settings(event)
             return
 
-        handler_name = _CONTEXT_EVENTS.get(event)
-        if handler_name is not None:
-            callback = getattr(action, handler_name, None)
-            if callback is not None:
-                callback(payload)
+        if isinstance(event, TitleParametersDidChangeEvent):
+            action.title = event.title
+            action.title_parameters = event.title_parameters
+            action.on_title_parameters_did_change(event)
             return
 
-        self._dispatch_global_event(event, data)
+        self._dispatch_action_event(action, event)
 
-    def _create_action(
-        self,
-        data: dict[str, Any],
-        context: str,
-        payload: dict[str, Any],
-    ) -> None:
-        if context in self.actions:
-            return
-
-        action_uuid = data.get("action")
-        if not isinstance(action_uuid, str):
-            logger.error("Cannot create action without a UUID")
+    def _create_action(self, event: WillAppearEvent) -> None:
+        if event.context in self.actions:
             return
 
         action = create_action(
-            action_uuid,
-            context,
-            self._settings_from_payload(payload),
+            event.action,
+            event.context,
+            event.settings,
             self._action_dependencies,
         )
         if action is None:
-            logger.error("Unknown action UUID: %s", action_uuid)
+            logger.error("Unknown action UUID: %s", event.action)
             return
-        self.actions[context] = action
-        callback = getattr(action, "on_will_appear", None)
-        if callback is not None:
-            callback(payload)
+        self.actions[event.context] = action
+        action.on_will_appear(event)
 
     @staticmethod
-    def _settings_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
-        settings = payload.get("settings") or {}
-        return settings if isinstance(settings, dict) else {}
+    def _dispatch_action_event(action: Action, event: ActionEvent) -> None:
+        if isinstance(event, KeyDownEvent):
+            action.on_key_down(event)
+        elif isinstance(event, KeyUpEvent):
+            action.on_key_up(event)
+        elif isinstance(event, TouchTapEvent):
+            action.on_touch_tap(event)
+        elif isinstance(event, DialDownEvent):
+            action.on_dial_down(event)
+        elif isinstance(event, DialUpEvent):
+            action.on_dial_up(event)
+        elif isinstance(event, DialRotateEvent):
+            action.on_dial_rotate(event)
+        elif isinstance(event, PropertyInspectorDidAppearEvent):
+            action.on_property_inspector_did_appear(event)
+        elif isinstance(event, PropertyInspectorDidDisappearEvent):
+            action.on_property_inspector_did_disappear(event)
+        elif isinstance(event, SendToPluginEvent):
+            action.on_send_to_plugin(event)
 
-    def _dispatch_global_event(self, event: str, data: dict[str, Any]) -> None:
-        handler_name = _GLOBAL_EVENTS.get(event)
-        if handler_name is None:
-            return
+    def _dispatch_global_event(self, event: StreamDockEvent) -> None:
         for action in self.actions.values():
-            callback = getattr(action, handler_name, None)
-            if callback is not None:
-                callback(data)
+            if isinstance(event, DeviceDidConnectEvent):
+                action.on_device_did_connect(event)
+            elif isinstance(event, DeviceDidDisconnectEvent):
+                action.on_device_did_disconnect(event)
+            elif isinstance(event, ApplicationDidLaunchEvent):
+                action.on_application_did_launch(event)
+            elif isinstance(event, ApplicationDidTerminateEvent):
+                action.on_application_did_terminate(event)
+            elif isinstance(event, SystemDidWakeUpEvent):
+                action.on_system_did_wake_up(event)
 
-    def set_global_settings(self, settings: dict[str, Any]) -> None:
+    def set_global_settings(self, settings: JsonObject) -> None:
         self.global_settings = settings
-        self.stream_dock.send(
-            {
-                "event": "setGlobalSettings",
-                "context": self.plugin_uuid,
-                "payload": settings,
-            }
-        )
+        self.stream_dock.send(SetGlobalSettingsCommand(self.plugin_uuid, settings))
 
     def get_global_settings(self) -> None:
-        self.stream_dock.send(
-            {
-                "event": "getGlobalSettings",
-                "context": self.plugin_uuid,
-            }
-        )
+        self.stream_dock.send(GetGlobalSettingsCommand(self.plugin_uuid))

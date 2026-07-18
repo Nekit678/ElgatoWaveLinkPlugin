@@ -4,7 +4,9 @@ from abc import abstractmethod
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
+
+from .stream_dock_messages import StreamDockCommand, StreamDockEvent
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +39,7 @@ class StreamDockSender(Protocol):
     """Outbound Stream Dock messages available to actions."""
 
     @abstractmethod
-    def send(self, message: dict[str, Any]) -> None: ...
+    def send(self, command: StreamDockCommand) -> None: ...
 
 
 class StreamDockListener(Protocol):
@@ -47,7 +49,7 @@ class StreamDockListener(Protocol):
     def on_stream_dock_connected(self) -> None: ...
 
     @abstractmethod
-    def on_stream_dock_event(self, data: dict[str, Any]) -> None: ...
+    def on_stream_dock_event(self, event: StreamDockEvent) -> None: ...
 
 
 class StreamDockConnection(StreamDockSender, Protocol):
