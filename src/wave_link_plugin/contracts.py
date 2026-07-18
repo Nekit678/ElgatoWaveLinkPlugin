@@ -34,7 +34,7 @@ class ChannelState:
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
-ChannelMeterListener = Callable[[str, float], None]
+ChannelMeterListener = Callable[[str, str | None, float], None]
 
 
 class WaveLinkPort(Protocol):

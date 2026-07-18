@@ -10,6 +10,7 @@ from functools import lru_cache
 from html import escape
 from math import cos, pi, sin
 from pathlib import Path
+from threading import Timer
 from typing import Any
 
 from ..action import Action
@@ -43,6 +44,7 @@ from .channel_control_models import (
 logger = logging.getLogger(__name__)
 
 _MAX_CHANNEL_IMAGE_BYTES = 512 * 1024
+_VOLUME_PREVIEW_SECONDS = 2.0
 _UNMUTED_BORDER = "#7A7D82"
 _MUTED_BORDER = "#FF3C4E"
 _CONTROL_BADGES = {
@@ -82,8 +84,14 @@ def _plugin_bundle_directory() -> Path:
     return Path(__file__).resolve().parents[3] / "com.nekit678.wave-link.sdPlugin"
 
 
-@lru_cache(maxsize=len(_MIX_ICON_FILES) * 2)
-def _mix_icon_svg(image_name: str, color: str) -> str | None:
+@lru_cache(maxsize=len(_MIX_ICON_FILES) * 12)
+def _mix_icon_svg_at(
+    image_name: str,
+    color: str,
+    x: float,
+    y: float,
+    size: float,
+) -> str | None:
     filename = _MIX_ICON_FILES.get(image_name)
     if filename is None:
         return None
@@ -116,14 +124,18 @@ def _mix_icon_svg(image_name: str, color: str) -> str | None:
         logger.warning("Wave Link mix icon viewBox is invalid: %s", filename)
         return None
 
-    scale = min(28 / width, 28 / height)
-    translate_x = 21 + (28 - width * scale) / 2 - min_x * scale
-    translate_y = 85 + (28 - height * scale) / 2 - min_y * scale
+    scale = min(size / width, size / height)
+    translate_x = x + (size - width * scale) / 2 - min_x * scale
+    translate_y = y + (size - height * scale) / 2 - min_y * scale
     return (
         f'  <g transform="translate({translate_x:g} {translate_y:g}) scale({scale:g})">\n'
         f"{body}\n"
         "  </g>\n"
     )
+
+
+def _mix_icon_svg(image_name: str, color: str) -> str | None:
+    return _mix_icon_svg_at(image_name, color, 21, 85, 28)
 
 
 def _resolved_mix_icon_name(
@@ -262,70 +274,97 @@ def _render_channel_mix_image(
     return f"data:image/svg+xml;base64,{encoded_svg}"
 
 
-def _encoder_style_visibility(style: ChannelControlStyle) -> tuple[bool, bool]:
-    if style is ChannelControlStyle.LEVEL_METER:
-        return True, False
-    if style is ChannelControlStyle.VOLUME_SLIDER:
-        return False, True
-    return True, True
-
-
 def _render_encoder_image(
     channel_image: str | None,
     channel_name: str,
+    mix_image: str | None,
+    mix_image_name: str | None,
+    mix_id: str | None,
+    mix_name: str | None,
     level: float,
-    level_meter: float,
+    scale_value: float,
+    scale_kind: str,
     is_muted: bool,
-    style: ChannelControlStyle,
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
         channel_icon = (
-            '  <rect x="10" y="10" width="30" height="30" rx="4" fill="#D83A9D"/>\n'
-            '  <path d="M22 29.5V18.5L32 16.5V26.5" stroke="#17191D"'
+            '  <rect x="9" y="7" width="32" height="32" rx="5" fill="#D83A9D"/>\n'
+            '  <path d="M22 29V17.5L33 15.5V26" stroke="#17191D"'
             ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>\n'
-            '  <circle cx="19.5" cy="30" r="3.5" fill="#17191D"/>\n'
-            '  <circle cx="29.5" cy="27" r="3.5" fill="#17191D"/>\n'
+            '  <circle cx="19.5" cy="30" r="3.6" fill="#17191D"/>\n'
+            '  <circle cx="30.5" cy="27" r="3.6" fill="#17191D"/>\n'
         )
     else:
         channel_icon = (
             f'  <image xlink:href="{escape(channel_image_uri, quote=True)}"'
-            ' x="10" y="10" width="30" height="30" rx="4"'
+            ' x="9" y="7" width="32" height="32" rx="5"'
             ' preserveAspectRatio="xMidYMid meet"/>\n'
         )
 
-    show_meter, show_volume = _encoder_style_visibility(style)
-    meter_value = max(0.0, min(1.0, level_meter)) * 100
     volume_value = max(0.0, min(1.0, level)) * 100
-    needle_angle = pi + pi * volume_value / 100
-    needle_x = 82 + 18 * cos(needle_angle)
-    needle_y = 96 + 18 * sin(needle_angle)
-    muted_opacity = "0.35" if is_muted else "1"
-    border = "#E6475B" if is_muted else "#4A4D52"
-    title = channel_name if len(channel_name) <= 15 else f"{channel_name[:14]}…"
+    clamped_scale = max(0.0, min(1.0, scale_value))
+    scale_percentage = clamped_scale * 100
+    scale_color = "#3CB85B" if scale_kind == "meter" else "#F4F5F6"
+    scale_attribute = (
+        'data-level-meter="true"' if scale_kind == "meter" else 'data-volume-slider="true"'
+    )
+    scale_opacity = "0.38" if is_muted else "1"
+    border = "#D94B5F" if is_muted else "#53565B"
+    title = channel_name if len(channel_name) <= 16 else f"{channel_name[:15]}…"
 
-    meter_arc = ""
-    if show_meter:
-        meter_arc = (
-            '  <path d="M27 96A55 55 0 0 1 137 96" pathLength="100"'
-            ' stroke="#2E3338" stroke-width="5" fill="none"/>\n'
-            '  <path data-level-meter="true" d="M27 96A55 55 0 0 1 137 96"'
-            f' pathLength="100" stroke="#38B566" stroke-width="5" opacity="{muted_opacity}"'
-            f' stroke-dasharray="{meter_value:g} 100" fill="none"/>\n'
+    detail_color = "#D94B5F" if is_muted else "#D9DADD"
+    icon_name = _resolved_mix_icon_name(mix_image_name, mix_id, mix_name)
+    mix_icon = (
+        _mix_icon_svg_at(icon_name, detail_color, 161, 8, 30) if icon_name is not None else None
+    )
+    mix_image_uri = _image_data_uri(mix_image) if mix_icon is None else None
+    if mix_icon is None and mix_image_uri is not None:
+        mix_icon = (
+            f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
+            ' x="161" y="8" width="30" height="30"'
+            ' preserveAspectRatio="xMidYMid meet"/>\n'
+        )
+    if mix_icon is None:
+        mix_icon = _mix_icon_svg_at("mixes", detail_color, 161, 8, 30) or ""
+
+    dial_center_x = 79.5
+    dial_center_y = 105.0
+    tick_paths: list[str] = []
+    for index in range(7):
+        angle = (210 + index * 20) * pi / 180
+        inner_radius = 49 if index in {0, 3, 6} else 52
+        outer_radius = 57
+        tick_paths.append(
+            '  <path d="M'
+            f"{dial_center_x + inner_radius * cos(angle):g} "
+            f"{dial_center_y + inner_radius * sin(angle):g}L"
+            f"{dial_center_x + outer_radius * cos(angle):g} "
+            f"{dial_center_y + outer_radius * sin(angle):g}"
+            '" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2"'
+            ' stroke-linecap="round"/>\n'
         )
 
-    volume_arc = ""
-    if show_volume:
-        volume_arc = (
-            '  <path d="M37 96A45 45 0 0 1 127 96" pathLength="100"'
-            ' stroke="#34383D" stroke-width="5" fill="none"/>\n'
-            '  <path data-volume-slider="true" d="M37 96A45 45 0 0 1 127 96"'
-            f' pathLength="100" stroke="#F1F2F4" stroke-width="5" opacity="{muted_opacity}"'
-            f' stroke-dasharray="{volume_value:g} 100" fill="none"/>\n'
-        )
+    needle_angle = (210 + 120 * volume_value / 100) * pi / 180
+    needle_x = dial_center_x + 34 * cos(needle_angle)
+    needle_y = dial_center_y + 34 * sin(needle_angle)
+    arc_path = (
+        "M22.7648 40.4005C21.7675 39.9141 21.3497 38.709 21.8766 37.7326"
+        "C25.9127 30.252 31.8319 23.939 39.063 19.4275"
+        "C46.863 14.5611 55.8748 11.9872 65.0684 12"
+        "C74.262 12.0129 83.2666 14.6119 91.053 19.5001"
+        "C98.2715 24.0317 104.173 30.3613 108.188 37.8531"
+        "C108.712 38.831 108.291 40.0349 107.293 40.5185"
+        "C106.294 41.0021 105.096 40.5821 104.569 39.6061"
+        "C100.884 32.7919 95.4966 27.0339 88.9167 22.9031"
+        "C81.7687 18.4157 73.5026 16.0298 65.0628 16.018"
+        "C56.6231 16.0063 48.3503 18.3691 41.1898 22.8365"
+        "C34.5984 26.9488 29.1944 32.6918 25.4912 39.4957"
+        "C24.9608 40.4702 23.762 40.8869 22.7648 40.4005Z"
+    )
 
     mute_slash = (
-        '  <path d="M166 12L188 36" stroke="#E6475B" stroke-width="3" stroke-linecap="round"/>\n'
+        '  <path d="M162 9L190 37" stroke="#D94B5F" stroke-width="3" stroke-linecap="round"/>\n'
         if is_muted
         else ""
     )
@@ -333,22 +372,44 @@ def _render_encoder_image(
         '<svg xmlns="http://www.w3.org/2000/svg"'
         ' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"'
         ' viewBox="0 0 200 100" fill="none">\n'
-        f'  <rect x="1.5" y="1.5" width="197" height="97" rx="12" fill="#17191D"'
-        f' stroke="{border}" stroke-width="3"/>\n'
+        "  <defs>\n"
+        '    <linearGradient id="cardFill" x1="200" y1="50" x2="0" y2="50"'
+        ' gradientUnits="userSpaceOnUse">\n'
+        '      <stop stop-color="#383838"/>\n'
+        '      <stop offset="1" stop-color="#292929"/>\n'
+        "    </linearGradient>\n"
+        '    <linearGradient id="dialFill" x1="79.5" y1="65" x2="79.5" y2="105"'
+        ' gradientUnits="userSpaceOnUse">\n'
+        '      <stop stop-color="#FFFFFF" stop-opacity="0.12"/>\n'
+        '      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/>\n'
+        "    </linearGradient>\n"
+        '    <clipPath id="scaleClip">\n'
+        f'      <rect x="21" y="10" width="{88 * clamped_scale:g}" height="32"/>\n'
+        "    </clipPath>\n"
+        '    <clipPath id="titleClip"><rect x="47" y="6" width="108" height="35"/></clipPath>\n'
+        "  </defs>\n"
+        f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="14"'
+        f' fill="url(#cardFill)" stroke="{border}" stroke-width="1.5"/>\n'
+        '  <path d="M14 1.5H186C193 1.5 198.5 7 198.5 14" stroke="#FFFFFF"'
+        ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
         f"{channel_icon}"
-        f'  <text x="47" y="31" fill="#F1F2F4" font-family="Arial, sans-serif"'
-        f' font-size="18" font-weight="700">{escape(title)}</text>\n'
-        '  <path d="M169 27V22C169 16 173 12 178 12C183 12 187 16 187 22V27"'
-        ' stroke="#D5D7DA" stroke-width="2.5" stroke-linecap="round"/>\n'
-        '  <path d="M169 25V32M187 25V32" stroke="#D5D7DA" stroke-width="3"'
-        ' stroke-linecap="round"/>\n'
-        f"{mute_slash}{meter_arc}{volume_arc}"
-        f'  <path d="M82 96L{needle_x:g} {needle_y:g}" stroke="#9A9EA4" stroke-width="2"'
-        ' stroke-linecap="round"/>\n'
-        f'  <text x="181" y="70" fill="#F1F2F4" font-family="Arial, sans-serif"'
+        f'  <text x="48" y="30" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        f' font-size="18" font-weight="700" clip-path="url(#titleClip)">{escape(title)}</text>\n'
+        f"{mix_icon}{mute_slash}{''.join(tick_paths)}"
+        f'  <circle cx="{dial_center_x:g}" cy="{dial_center_y:g}" r="42.9"'
+        ' fill="url(#dialFill)" stroke="#050505" stroke-opacity="0.55" stroke-width="4"/>\n'
+        f'  <path d="{arc_path}" transform="translate(8 38) scale(1.1)"'
+        ' fill="#050607" fill-opacity="0.58"/>\n'
+        f'  <path {scale_attribute} data-scale-kind="{scale_kind}"'
+        f' data-scale-value="{scale_percentage:g}" d="{arc_path}"'
+        ' transform="translate(8 38) scale(1.1)"'
+        f' fill="{scale_color}" opacity="{scale_opacity}" clip-path="url(#scaleClip)"/>\n'
+        f'  <path d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
+        ' stroke="#A9ADB2" stroke-width="2.3" stroke-linecap="round"/>\n'
+        f'  <text x="185" y="71" fill="#F4F5F6" font-family="Arial, sans-serif"'
         f' font-size="31" font-weight="700" text-anchor="end">{int(volume_value + 0.5)}</text>\n'
-        '  <text x="181" y="91" fill="#D5D7DA" font-family="Arial, sans-serif"'
-        ' font-size="18" font-weight="700" text-anchor="end">%</text>\n'
+        '  <text x="185" y="91" fill="#D9DADD" font-family="Arial, sans-serif"'
+        ' font-size="17" font-weight="700" text-anchor="end">%</text>\n'
         "</svg>\n"
     )
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
@@ -373,7 +434,11 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._wave_link: WaveLinkPort | None = None
         self._controller = Controller.KEYPAD
         self._meter_channel_id: str | None = None
+        self._meter_mix_id: str | None = None
         self._level_meter = 0.0
+        self._volume_preview_active = False
+        self._volume_preview_generation = 0
+        self._volume_preview_timer: Timer | None = None
         self._last_encoder_feedback: tuple[object, ...] | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
@@ -386,6 +451,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._watch(self._wave_link.refresh_channels(), "refresh Wave Link channels")
 
     def on_will_disappear(self, _event: WillDisappearEvent | None = None) -> None:
+        self._cancel_volume_preview()
         wave_link = self._wave_link
         if wave_link is not None:
             self._wave_link = None
@@ -410,6 +476,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def on_dial_rotate(self, event: DialRotateEvent) -> None:
         if event.ticks == 0:
             return
+        self._show_volume_preview()
         step = max(0.01, min(0.05, abs(self.settings.adjustment)))
         self._adjust_level(max(-1.0, min(1.0, step * event.ticks)))
 
@@ -417,6 +484,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         wave_link = self._wave_link
         if wave_link is None:
             return
+        self._cancel_volume_preview()
         self._apply_channels(wave_link.channels)
         self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
 
@@ -520,8 +588,17 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             return
         self._apply_channels(channels)
 
-    def _on_channel_meter_changed(self, channel_id: str, level: float) -> None:
-        if self._wave_link is None or channel_id != self._meter_channel_id:
+    def _on_channel_meter_changed(
+        self,
+        channel_id: str,
+        mix_id: str | None,
+        level: float,
+    ) -> None:
+        if (
+            self._wave_link is None
+            or channel_id != self._meter_channel_id
+            or mix_id != self._meter_mix_id
+        ):
             return
         self._level_meter = max(0.0, min(1.0, level))
         channel, channel_mix = self._resolve_selection(self._wave_link.channels)
@@ -530,6 +607,9 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def _apply_channels(self, channels: tuple[ChannelState, ...]) -> None:
         channel, channel_mix = self._resolve_selection(channels)
         if channel is None:
+            self._meter_channel_id = None
+            self._meter_mix_id = None
+            self._level_meter = 0.0
             self.set_title("")
             self.set_state(1)
             self._set_key_image(
@@ -549,8 +629,14 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             self._send_channels_to_property_inspector(channels)
             return
 
-        if channel.id != self._meter_channel_id:
+        meter_mix_id = (
+            channel_mix.id
+            if self.settings.mix_id != ALL_MIX_ID and channel_mix is not None
+            else None
+        )
+        if (channel.id, meter_mix_id) != (self._meter_channel_id, self._meter_mix_id):
             self._meter_channel_id = channel.id
+            self._meter_mix_id = meter_mix_id
             self._level_meter = 0.0
 
         self.set_title("")
@@ -652,6 +738,66 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def _is_encoder(self) -> bool:
         return self._controller in {Controller.KNOB, Controller.ENCODER}
 
+    def _show_volume_preview(self) -> None:
+        if self.settings.style in {
+            ChannelControlStyle.LEVEL_METER,
+            ChannelControlStyle.VOLUME_SLIDER,
+        }:
+            return
+
+        self._volume_preview_generation += 1
+        generation = self._volume_preview_generation
+        timer = self._volume_preview_timer
+        if timer is not None:
+            timer.cancel()
+
+        self._volume_preview_active = True
+        timer = Timer(
+            _VOLUME_PREVIEW_SECONDS,
+            self._finish_volume_preview,
+            args=(generation,),
+        )
+        timer.daemon = True
+        self._volume_preview_timer = timer
+
+        wave_link = self._wave_link
+        if wave_link is not None:
+            channel, channel_mix = self._resolve_selection(wave_link.channels)
+            self._set_encoder_feedback(channel, channel_mix)
+        timer.start()
+
+    def _finish_volume_preview(self, generation: int | None = None) -> None:
+        if generation is not None and generation != self._volume_preview_generation:
+            return
+
+        timer = self._volume_preview_timer
+        self._volume_preview_timer = None
+        if generation is None and timer is not None:
+            timer.cancel()
+        if not self._volume_preview_active:
+            return
+
+        self._volume_preview_active = False
+        wave_link = self._wave_link
+        if wave_link is not None:
+            channel, channel_mix = self._resolve_selection(wave_link.channels)
+            self._set_encoder_feedback(channel, channel_mix)
+
+    def _cancel_volume_preview(self) -> None:
+        self._volume_preview_generation += 1
+        timer = self._volume_preview_timer
+        self._volume_preview_timer = None
+        if timer is not None:
+            timer.cancel()
+        self._volume_preview_active = False
+
+    def _encoder_scale_kind(self) -> str:
+        if self.settings.style is ChannelControlStyle.LEVEL_METER:
+            return "meter"
+        if self.settings.style is ChannelControlStyle.VOLUME_SLIDER:
+            return "volume"
+        return "volume" if self._volume_preview_active else "meter"
+
     def _set_encoder_feedback(
         self,
         channel: ChannelState | None,
@@ -662,31 +808,53 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if channel is None:
             name = "Wave Link"
             image = None
+            mix_image = None
+            mix_image_name = None
+            mix_id = None
+            mix_name = None
             level = 0.0
             is_muted = True
         elif self.settings.mix_id == ALL_MIX_ID:
             name = channel.name
             image = channel.image
+            mix_image = None
+            mix_image_name = ALL_MIX_ID
+            mix_id = ALL_MIX_ID
+            mix_name = "All"
             level = channel.level
             is_muted = channel.is_muted
         elif channel_mix is None:
             name = channel.name
             image = channel.image
+            mix_image = None
+            mix_image_name = None
+            mix_id = None
+            mix_name = None
             level = 0.0
             is_muted = True
         else:
             name = channel.name
             image = channel.image
+            mix_image = channel_mix.image
+            mix_image_name = channel_mix.image_name
+            mix_id = channel_mix.id
+            mix_name = channel_mix.name
             level = channel_mix.level
             is_muted = channel_mix.is_muted
 
+        scale_kind = self._encoder_scale_kind()
+        scale_value = level if scale_kind == "volume" else self._level_meter
         feedback_key = (
             image,
             name,
+            mix_image,
+            mix_image_name,
+            mix_id,
+            mix_name,
             round(level, 2),
-            round(self._level_meter, 2),
+            scale_kind,
+            round(scale_value, 2),
             is_muted,
-            self.settings.style,
         )
         if feedback_key == self._last_encoder_feedback:
             return
@@ -695,10 +863,14 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             _render_encoder_image(
                 image,
                 name,
+                mix_image,
+                mix_image_name,
+                mix_id,
+                mix_name,
                 level,
-                self._level_meter,
+                scale_value,
+                scale_kind,
                 is_muted,
-                self.settings.style,
             )
         )
 

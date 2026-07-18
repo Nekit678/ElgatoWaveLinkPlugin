@@ -162,9 +162,9 @@ class FakeWaveLinkService:
         for listener in tuple(self.listeners):
             listener(channels)
 
-    def publish_meter(self, channel_id: str, level: float) -> None:
+    def publish_meter(self, channel_id: str, mix_id: str | None, level: float) -> None:
         for listener in tuple(self.meter_listeners):
-            listener(channel_id, level)
+            listener(channel_id, mix_id, level)
 
 
 class ChannelControlSettingsCodecTests(unittest.TestCase):
@@ -703,17 +703,36 @@ class ChannelControlActionTests(unittest.TestCase):
 
         rendered_image = self.rendered_image()
         self.assertIn('width="200" height="100"', rendered_image)
+        self.assertIn('x="0.75" y="0.75" width="198.5" height="98.5"', rendered_image)
         self.assertIn('data-level-meter="true"', rendered_image)
-        self.assertIn('data-volume-slider="true"', rendered_image)
-        self.assertIn('stroke-dasharray="75 100"', rendered_image)
+        self.assertNotIn('data-volume-slider="true"', rendered_image)
+        self.assertIn('data-scale-value="0"', rendered_image)
+        self.assertIn('fill="#3CB85B"', rendered_image)
+        self.assertIn("M16 4.66666", rendered_image)
         self.assertIn(
             action._on_channel_meter_changed,
             self.wave_link.meter_listeners,
         )
 
-        self.wave_link.publish_meter("microphone", 0.64)
+        message_count = len(self.messages("setImage"))
+        self.wave_link.publish_meter("microphone", "stream", 0.92)
+        self.assertEqual(len(self.messages("setImage")), message_count)
 
-        self.assertIn('stroke-dasharray="64 100"', self.rendered_image())
+        self.wave_link.publish_meter("microphone", "monitor", 0.64)
+
+        self.assertIn('data-scale-value="64"', self.rendered_image())
+
+        action.on_dial_rotate(self.dial_rotate_event(1))
+        volume_image = self.rendered_image()
+        self.assertNotIn('data-level-meter="true"', volume_image)
+        self.assertIn('data-volume-slider="true"', volume_image)
+        self.assertIn('data-scale-value="75"', volume_image)
+        self.assertIn('fill="#F4F5F6"', volume_image)
+
+        action._finish_volume_preview()
+        restored_meter_image = self.rendered_image()
+        self.assertIn('data-level-meter="true"', restored_meter_image)
+        self.assertIn('data-scale-value="64"', restored_meter_image)
 
     def test_encoder_style_can_show_only_one_scale(self) -> None:
         meter_action = self.create_action(
@@ -740,6 +759,29 @@ class ChannelControlActionTests(unittest.TestCase):
         volume_image = self.rendered_image()
         self.assertNotIn('data-level-meter="true"', volume_image)
         self.assertIn('data-volume-slider="true"', volume_image)
+
+    def test_encoder_settings_change_updates_mix_icon(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+        monitor_image = self.rendered_image()
+
+        new_settings = {"channelId": "microphone", "mixId": "stream"}
+        action.update_settings_from_wire(new_settings)
+        action.on_did_receive_settings(
+            DidReceiveSettingsEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                settings=new_settings,
+                coordinates=Coordinates(0, 0),
+                is_in_multi_action=False,
+            )
+        )
+
+        stream_image = self.rendered_image()
+        self.assertNotEqual(stream_image, monitor_image)
+        self.assertIn("M16 4.66666", monitor_image)
+        self.assertIn("M7.0433 5.62917", stream_image)
 
     def test_secondary_screen_does_not_receive_keypad_image(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})

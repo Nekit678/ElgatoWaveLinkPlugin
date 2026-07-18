@@ -60,7 +60,7 @@ class FakeWaveLinkClient:
         self.level_calls: list[tuple[str, float]] = []
         self.mix_mute_calls: list[tuple[str, str, bool]] = []
         self.mix_level_calls: list[tuple[str, str, float]] = []
-        self.meter_subscription_calls: list[tuple[str, str, bool]] = []
+        self.meter_subscription_calls: list[tuple[str, str, bool, str | None]] = []
         self.close_calls = 0
 
     def on_typed(self, method: str, handler: Any) -> None:
@@ -123,8 +123,10 @@ class FakeWaveLinkClient:
         meter_type: str,
         target_id: str,
         enabled: bool = True,
+        *,
+        sub_id: str | None = None,
     ) -> None:
-        self.meter_subscription_calls.append((meter_type, target_id, enabled))
+        self.meter_subscription_calls.append((meter_type, target_id, enabled, sub_id))
 
 
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -276,22 +278,25 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([channel.id for channel in self.service.channels], ["microphone", "music"])
         self.assertEqual(self.service.channels[0].mixes[0].name, "Monitor Mix")
 
-    async def test_refresh_subscribes_to_each_channel_meter_once(self) -> None:
+    async def test_refresh_subscribes_to_each_channel_and_mix_meter_once(self) -> None:
         await self.service._refresh_channels()
         await self.service._refresh_channels()
 
         self.assertEqual(
             self.client.meter_subscription_calls,
             [
-                ("channel", "microphone", True),
-                ("channel", "music", True),
+                ("channel", "microphone", True, None),
+                ("channel", "microphone", True, "monitor"),
+                ("channel", "microphone", True, "stream"),
+                ("channel", "music", True, None),
+                ("channel", "music", True, "stream"),
             ],
         )
 
     def test_level_meter_event_publishes_loudest_normalized_channel_sample(self) -> None:
-        samples: list[tuple[str, float]] = []
+        samples: list[tuple[str, str | None, float]] = []
         self.service.add_channel_meter_listener(
-            lambda channel_id, level: samples.append((channel_id, level))
+            lambda channel_id, mix_id, level: samples.append((channel_id, mix_id, level))
         )
 
         self.service._on_level_meter_changed(
@@ -299,6 +304,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 channels=[
                     MeterEntry(
                         id="microphone",
+                        sub_id="monitor",
                         level_left_percentage=25.0,
                         level_right_percentage=64.0,
                     ),
@@ -310,7 +316,10 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        self.assertEqual(samples, [("microphone", 0.64), ("music", 1.0)])
+        self.assertEqual(
+            samples,
+            [("microphone", "monitor", 0.64), ("music", None, 1.0)],
+        )
 
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
@@ -343,8 +352,11 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
         self.assertEqual(
             client.meter_subscription_calls,
             [
-                ("channel", "microphone", True),
-                ("channel", "music", True),
+                ("channel", "microphone", True, None),
+                ("channel", "microphone", True, "monitor"),
+                ("channel", "microphone", True, "stream"),
+                ("channel", "music", True, None),
+                ("channel", "music", True, "stream"),
             ],
         )
         self.assertEqual(client.close_calls, 1)

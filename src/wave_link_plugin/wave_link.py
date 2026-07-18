@@ -72,7 +72,7 @@ class WaveLinkService(WaveLinkPort):
         self._mixes: dict[str, Mix] = {}
         self._listeners: set[ChannelListener] = set()
         self._meter_listeners: set[ChannelMeterListener] = set()
-        self._subscribed_channel_meter_ids: set[str] = set()
+        self._subscribed_channel_meters: set[tuple[str, str | None]] = set()
 
     @property
     def channels(self) -> tuple[ChannelState, ...]:
@@ -496,7 +496,7 @@ class WaveLinkService(WaveLinkPort):
             client.off_typed("levelMeterChanged", self._on_level_meter_changed)
             await client.close()
         with self._state_lock:
-            self._subscribed_channel_meter_ids.clear()
+            self._subscribed_channel_meters.clear()
 
     def _on_channels_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Channel):
@@ -534,42 +534,70 @@ class WaveLinkService(WaveLinkPort):
                 if sample is not None and isfinite(sample)
             )
             level = max(samples, default=0.0) / 100.0
-            self._notify_meter_listeners(meter.id, max(0.0, min(1.0, level)))
+            self._notify_meter_listeners(
+                meter.id,
+                meter.sub_id,
+                max(0.0, min(1.0, level)),
+            )
 
     async def _sync_channel_meter_subscriptions(
         self,
         client: WaveLinkClient,
         channels: tuple[ChannelState, ...],
     ) -> None:
-        desired_ids = {channel.id for channel in channels}
+        desired_meters = {
+            (channel.id, mix_id)
+            for channel in channels
+            for mix_id in (None, *(channel_mix.id for channel_mix in channel.mixes))
+        }
         with self._state_lock:
-            subscribed_ids = set(self._subscribed_channel_meter_ids)
+            subscribed_meters = set(self._subscribed_channel_meters)
 
-        for channel_id in sorted(desired_ids - subscribed_ids):
+        def sort_key(meter: tuple[str, str | None]) -> tuple[str, str]:
+            return meter[0], meter[1] or ""
+
+        for channel_id, mix_id in sorted(
+            desired_meters - subscribed_meters,
+            key=sort_key,
+        ):
             try:
-                await client.subscribe_level_meter("channel", channel_id)
+                await client.subscribe_level_meter(
+                    "channel",
+                    channel_id,
+                    sub_id=mix_id,
+                )
             except Exception as exc:
                 logger.warning(
-                    "Cannot subscribe to Wave Link level meter for %s: %s",
+                    "Cannot subscribe to Wave Link level meter for %s/%s: %s",
                     channel_id,
+                    mix_id or "all",
                     exc,
                 )
             else:
                 with self._state_lock:
-                    self._subscribed_channel_meter_ids.add(channel_id)
+                    self._subscribed_channel_meters.add((channel_id, mix_id))
 
-        for channel_id in sorted(subscribed_ids - desired_ids):
+        for channel_id, mix_id in sorted(
+            subscribed_meters - desired_meters,
+            key=sort_key,
+        ):
             try:
-                await client.subscribe_level_meter("channel", channel_id, False)
+                await client.subscribe_level_meter(
+                    "channel",
+                    channel_id,
+                    False,
+                    sub_id=mix_id,
+                )
             except Exception as exc:
                 logger.warning(
-                    "Cannot unsubscribe from Wave Link level meter for %s: %s",
+                    "Cannot unsubscribe from Wave Link level meter for %s/%s: %s",
                     channel_id,
+                    mix_id or "all",
                     exc,
                 )
             else:
                 with self._state_lock:
-                    self._subscribed_channel_meter_ids.discard(channel_id)
+                    self._subscribed_channel_meters.discard((channel_id, mix_id))
 
     def _replace_snapshot(
         self,
@@ -691,11 +719,16 @@ class WaveLinkService(WaveLinkPort):
             except Exception:
                 logger.exception("Wave Link channel listener failed")
 
-    def _notify_meter_listeners(self, channel_id: str, level: float) -> None:
+    def _notify_meter_listeners(
+        self,
+        channel_id: str,
+        mix_id: str | None,
+        level: float,
+    ) -> None:
         with self._state_lock:
             listeners = tuple(self._meter_listeners)
         for listener in listeners:
             try:
-                listener(channel_id, level)
+                listener(channel_id, mix_id, level)
             except Exception:
                 logger.exception("Wave Link channel meter listener failed")
