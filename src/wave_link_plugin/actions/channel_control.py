@@ -275,7 +275,7 @@ def _render_channel_mix_image(
     return f"data:image/svg+xml;base64,{encoded_svg}"
 
 
-def _render_encoder_image(
+def _render_dial_card_image(
     channel_image: str | None,
     channel_name: str,
     mix_image: str | None,
@@ -286,6 +286,9 @@ def _render_encoder_image(
     scale_value: float,
     scale_kind: str,
     is_muted: bool,
+    *,
+    root_attributes: str = "",
+    show_volume_marker: bool = False,
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
@@ -358,10 +361,15 @@ def _render_encoder_image(
         if is_muted
         else ""
     )
+    volume_marker_attributes = (
+        f' data-volume-marker="true" data-volume-value="{volume_value:g}"'
+        if show_volume_marker
+        else ""
+    )
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
         ' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"'
-        ' viewBox="0 0 200 100" fill="none">\n'
+        f' viewBox="0 0 200 100" fill="none"{root_attributes}>\n'
         "  <defs>\n"
         '    <linearGradient id="cardFill" x1="200" y1="50" x2="0" y2="50"'
         ' gradientUnits="userSpaceOnUse">\n'
@@ -392,7 +400,8 @@ def _render_encoder_image(
         f' stroke="{scale_color}" stroke-width="4.4" stroke-linecap="round"'
         f' stroke-dasharray="{visible_arc_length:g} {arc_length:g}"'
         f' opacity="{scale_opacity}" fill="none"/>\n'
-        f'  <path d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
+        f"  <path{volume_marker_attributes}"
+        f' d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
         ' stroke="#A9ADB2" stroke-width="2.3" stroke-linecap="round"/>\n'
         f'  <text x="185" y="71" fill="#F4F5F6" font-family="Arial, sans-serif"'
         f' font-size="31" font-weight="700" text-anchor="end">{int(volume_value + 0.5)}</text>\n'
@@ -416,130 +425,31 @@ def _render_touchbar_image(
     is_muted: bool,
     style: ChannelControlStyle,
 ) -> str:
-    channel_image_uri = _image_data_uri(channel_image)
-    if channel_image_uri is None:
-        channel_icon = (
-            '  <rect x="9" y="8" width="32" height="32" rx="5" fill="#D83A9D"/>\n'
-            '  <path d="M21 32V19L34 17V29" stroke="#17191D" stroke-width="2.5"'
-            ' stroke-linecap="round" stroke-linejoin="round"/>\n'
-            '  <circle cx="18" cy="33" r="4" fill="#17191D"/>\n'
-            '  <circle cx="31" cy="30" r="4" fill="#17191D"/>\n'
-        )
-    else:
-        channel_icon = (
-            f'  <image xlink:href="{escape(channel_image_uri, quote=True)}"'
-            ' x="9" y="8" width="32" height="32" rx="5"'
-            ' preserveAspectRatio="xMidYMid meet"/>\n'
-        )
-
-    detail_color = "#D94B5F" if is_muted else "#D9DADD"
-    icon_name = _resolved_mix_icon_name(mix_image_name, mix_id, mix_name)
-    mix_icon = (
-        _mix_icon_svg_at(icon_name, detail_color, 166, 8, 25) if icon_name is not None else None
-    )
-    mix_image_uri = _image_data_uri(mix_image) if mix_icon is None else None
-    if mix_icon is None and mix_image_uri is not None:
-        mix_icon = (
-            f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
-            ' x="166" y="8" width="25" height="25"'
-            ' preserveAspectRatio="xMidYMid meet"/>\n'
-        )
-    if mix_icon is None:
-        mix_icon = _mix_icon_svg_at("mixes", detail_color, 166, 8, 25) or ""
-
-    volume_value = max(0.0, min(1.0, level))
-    meter_value = max(0.0, min(1.0, level_meter))
-    track_x = 12.0
-    track_width = 124.0
     if style is ChannelControlStyle.LEVEL_METER:
         scale_mode = "meter"
-        scale_label = "LEVEL"
+        scale_value = level_meter
     elif style is ChannelControlStyle.VOLUME_SLIDER:
         scale_mode = "volume"
-        scale_label = "VOLUME"
+        scale_value = level
     else:
         scale_mode = "combined"
-        scale_label = "LEVEL · VOLUME"
+        scale_value = level_meter
 
-    active_opacity = "0.38" if is_muted else "1"
-    meter_bar = ""
-    volume_bar = ""
-    volume_marker = ""
-    if scale_mode in {"meter", "combined"}:
-        meter_bar = (
-            f'  <rect data-level-meter="true" data-scale-value="{meter_value * 100:g}"'
-            f' x="{track_x:g}" y="58" width="{track_width * meter_value:g}" height="8"'
-            f' rx="4" fill="#3CB85B" opacity="{active_opacity}"/>\n'
-        )
-    if scale_mode == "volume":
-        volume_bar = (
-            f'  <rect data-volume-slider="true" data-scale-value="{volume_value * 100:g}"'
-            f' x="{track_x:g}" y="58" width="{track_width * volume_value:g}" height="8"'
-            f' rx="4" fill="#F4F5F6" opacity="{active_opacity}"/>\n'
-        )
-    elif scale_mode == "combined":
-        marker_x = track_x + (track_width - 4) * volume_value
-        volume_marker = (
-            f'  <rect data-volume-marker="true" data-volume-value="{volume_value * 100:g}"'
-            f' x="{marker_x:g}" y="53" width="4" height="18" rx="2"'
-            f' fill="#F4F5F6" stroke="#202226" stroke-width="1" opacity="{active_opacity}"/>\n'
-        )
-
-    border = "#D94B5F" if is_muted else "#53565B"
-    title = channel_name if len(channel_name) <= 13 else f"{channel_name[:12]}…"
-    subtitle = mix_name or "Mix unavailable"
-    subtitle = subtitle if len(subtitle) <= 17 else f"{subtitle[:16]}…"
-    mute_badge = (
-        '  <g data-muted="true">\n'
-        '    <text x="136" y="50" fill="#FF8E9A" font-family="Arial, sans-serif"'
-        ' font-size="8" font-weight="700" text-anchor="end">MUTED</text>\n'
-        "  </g>\n"
-        if is_muted
-        else ""
+    scale_kind = "volume" if scale_mode == "volume" else "meter"
+    return _render_dial_card_image(
+        channel_image,
+        channel_name,
+        mix_image,
+        mix_image_name,
+        mix_id,
+        mix_name,
+        level,
+        scale_value,
+        scale_kind,
+        is_muted,
+        root_attributes=(f' data-touchbar="true" data-scale-mode="{scale_mode}"'),
+        show_volume_marker=scale_mode == "combined",
     )
-
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg"'
-        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"'
-        f' viewBox="0 0 200 100" fill="none" data-touchbar="true"'
-        f' data-scale-mode="{scale_mode}">\n'
-        "  <defs>\n"
-        '    <linearGradient id="touchbarFill" x1="200" y1="50" x2="0" y2="50"'
-        ' gradientUnits="userSpaceOnUse">\n'
-        '      <stop stop-color="#383838"/>\n'
-        '      <stop offset="1" stop-color="#292929"/>\n'
-        "    </linearGradient>\n"
-        '    <clipPath id="touchbarTitleClip">'
-        '<rect x="47" y="7" width="112" height="34"/></clipPath>\n'
-        '    <clipPath id="touchbarMixClip">'
-        '<rect x="12" y="74" width="124" height="20"/></clipPath>\n'
-        "  </defs>\n"
-        f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="12"'
-        f' fill="url(#touchbarFill)" stroke="{border}" stroke-width="1.5"/>\n'
-        '  <path d="M13 1.5H187C193.5 1.5 198.5 6.5 198.5 13" stroke="#FFFFFF"'
-        ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
-        f"{channel_icon}"
-        f'  <text x="47" y="31" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        ' font-size="19" font-weight="700" clip-path="url(#touchbarTitleClip)">'
-        f"{escape(title)}</text>\n"
-        f"{mix_icon}"
-        f'  <text x="12" y="89" fill="{detail_color}" font-family="Arial, sans-serif"'
-        ' font-size="11" font-weight="600" clip-path="url(#touchbarMixClip)">'
-        f"{escape(subtitle)}</text>\n"
-        f'  <text x="{track_x:g}" y="50" fill="#BFC2C6" font-family="Arial, sans-serif"'
-        f' font-size="8" font-weight="700" letter-spacing="0.7">{scale_label}</text>\n'
-        f'  <rect x="{track_x:g}" y="58" width="{track_width:g}" height="8" rx="4"'
-        ' fill="#090A0C" fill-opacity="0.65"/>\n'
-        f"{meter_bar}{volume_bar}{volume_marker}{mute_badge}"
-        f'  <text x="190" y="80" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        ' font-size="31" font-weight="700" text-anchor="end">'
-        f"{int(volume_value * 100 + 0.5)}</text>\n"
-        '  <text x="191" y="94" fill="#D9DADD" font-family="Arial, sans-serif"'
-        ' font-size="13" font-weight="700" text-anchor="end">%</text>\n'
-        "</svg>\n"
-    )
-    encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    return f"data:image/svg+xml;base64,{encoded_svg}"
 
 
 @register_action("com.nekit678.wave-link.channel-control")
@@ -1071,7 +981,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                 scale_kind,
                 round(scale_value, 2),
             )
-            image_data = _render_encoder_image(
+            image_data = _render_dial_card_image(
                 image,
                 name,
                 mix_image,

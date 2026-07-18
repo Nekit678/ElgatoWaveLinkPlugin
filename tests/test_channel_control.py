@@ -815,11 +815,13 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('width="200" height="100"', rendered_image)
         self.assertIn('data-touchbar="true"', rendered_image)
         self.assertIn('data-scale-mode="combined"', rendered_image)
-        self.assertIn('data-level-meter="true" data-scale-value="0"', rendered_image)
+        self.assertIn('data-level-meter="true"', rendered_image)
+        self.assertIn('data-scale-value="0"', rendered_image)
         self.assertIn('data-volume-marker="true" data-volume-value="75"', rendered_image)
+        self.assertIn('x="0.75" y="0.75" width="198.5" height="98.5" rx="14"', rendered_image)
+        self.assertIn('circle cx="79.5" cy="105" r="42.9"', rendered_image)
         self.assertIn("M16 4.66666", rendered_image)
         self.assertIn(">Microphone</text>", rendered_image)
-        self.assertIn(">Monitor Mix</text>", rendered_image)
         self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
 
         message_count = len(self.messages("setImage"))
@@ -829,7 +831,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.wave_link.publish_meter("microphone", "monitor", 0.64)
         meter_image = self.rendered_image()
         self.assertIn('data-scale-value="64"', meter_image)
-        self.assertIn('x="12" y="58" width="79.36" height="8"', meter_image)
+        self.assertIn('stroke-dasharray="72.3823 113.097"', meter_image)
 
         action.on_touch_tap(self.touch_tap_event(Controller.SECONDARY_SCREEN))
         self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
@@ -848,8 +850,10 @@ class ChannelControlActionTests(unittest.TestCase):
         rendered_image = self.rendered_image()
         self.assertIn('data-scale-mode="volume"', rendered_image)
         self.assertNotIn('data-level-meter="true"', rendered_image)
-        self.assertIn('data-volume-slider="true" data-scale-value="75"', rendered_image)
-        self.assertIn('x="12" y="58" width="93" height="8"', rendered_image)
+        self.assertIn('data-volume-slider="true"', rendered_image)
+        self.assertIn('data-scale-value="75"', rendered_image)
+        self.assertNotIn('data-volume-marker="true"', rendered_image)
+        self.assertIn('stroke-dasharray="84.823 113.097"', rendered_image)
 
     def test_virtual_keypad_coordinates_use_touchbar_mode(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
