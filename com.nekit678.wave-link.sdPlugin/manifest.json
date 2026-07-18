@@ -5,10 +5,16 @@
       "Icon": "assets/icon.svg",
       "Name": "Channel Control",
       "Tooltip": "Control a Wave Link channel",
+      "PropertyInspectorPath": "property-inspector/channel-control.html",
       "state": 0,
       "States": [
         {
-          "Image": "assets/icon.svg",
+          "Image": "assets/channel-unmuted.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "assets/channel-muted.svg",
           "TitleAlignment": "bottom",
           "FontSize": "11"
         }

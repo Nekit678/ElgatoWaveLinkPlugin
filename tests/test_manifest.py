@@ -36,6 +36,22 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(path=relative_path):
                 self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
 
+    def test_action_property_inspectors_exist(self) -> None:
+        for action in self.manifest["Actions"]:
+            relative_path = action.get("PropertyInspectorPath")
+            with self.subTest(action=action["UUID"]):
+                self.assertIsInstance(relative_path, str)
+                self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
+
+    def test_channel_control_has_unmuted_and_muted_states(self) -> None:
+        action = next(
+            action
+            for action in self.manifest["Actions"]
+            if action["UUID"] == f"{PLUGIN_ID}.channel-control"
+        )
+
+        self.assertEqual(len(action["States"]), 2)
+
     def test_action_uuids_are_valid_and_namespaced(self) -> None:
         actions = self.manifest["Actions"]
         self.assertGreater(len(actions), 0)

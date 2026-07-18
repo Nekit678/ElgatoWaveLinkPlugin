@@ -9,6 +9,7 @@ import websocket
 from . import actions as _actions  # noqa: F401
 from .action import Action
 from .action_registry import create_action
+from .wave_link import WaveLinkService
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +42,14 @@ class Plugin:
         plugin_uuid: str,
         register_event: str,
         info: dict[str, Any],
+        wave_link: WaveLinkService | None = None,
     ) -> None:
         self.actions: dict[str, Action] = {}
         self.global_settings: dict[str, Any] = {}
         self.plugin_uuid = plugin_uuid
         self.register_event = register_event
         self.info = info
+        self.wave_link = wave_link or WaveLinkService()
         self._stopped = False
         self.ws = websocket.WebSocketApp(
             f"ws://127.0.0.1:{port}",
@@ -58,6 +61,7 @@ class Plugin:
 
     def run(self) -> None:
         logger.info("Starting Wave Link plugin")
+        self.wave_link.start()
         self.ws.run_forever()
 
     def stop(self) -> None:
@@ -70,6 +74,7 @@ class Plugin:
             if callback is not None:
                 callback()
         self.actions.clear()
+        self.wave_link.stop()
         self.ws.close()
         logger.info("Wave Link plugin stopped")
 
@@ -194,6 +199,9 @@ class Plugin:
             logger.error("Unknown action UUID: %s", action_uuid)
             return
         self.actions[context] = action
+        callback = getattr(action, "on_will_appear", None)
+        if callback is not None:
+            callback(payload)
 
     @staticmethod
     def _settings_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
