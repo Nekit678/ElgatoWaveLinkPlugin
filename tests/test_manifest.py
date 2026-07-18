@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ID = "com.nekit678.wave-link"
+PLUGIN_DIRECTORY = ROOT / f"{PLUGIN_ID}.sdPlugin"
+MANIFEST_PATH = PLUGIN_DIRECTORY / "manifest.json"
+UUID_PATTERN = re.compile(r"^[a-z0-9.-]+$")
+
+
+class ManifestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+        with (ROOT / "pyproject.toml").open("rb") as pyproject_file:
+            cls.pyproject = tomllib.load(pyproject_file)
+
+    def test_project_metadata_is_consistent(self) -> None:
+        self.assertEqual(self.manifest["Version"], self.pyproject["project"]["version"])
+        self.assertEqual(self.manifest["Name"], "Wave Link")
+        self.assertEqual(self.manifest["SDKVersion"], 1)
+        self.assertEqual(self.manifest["CodePath"], "WaveLinkPlugin.exe")
+
+    def test_manifest_assets_exist(self) -> None:
+        asset_paths = [self.manifest["Icon"], self.manifest["CategoryIcon"]]
+        for action in self.manifest["Actions"]:
+            asset_paths.append(action["Icon"])
+            asset_paths.extend(state["Image"] for state in action["States"])
+
+        for relative_path in asset_paths:
+            with self.subTest(path=relative_path):
+                self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
+
+    def test_action_uuids_are_valid_and_namespaced(self) -> None:
+        actions = self.manifest["Actions"]
+        self.assertGreater(len(actions), 0)
+        for action in actions:
+            action_uuid = action["UUID"]
+            with self.subTest(action_uuid=action_uuid):
+                self.assertRegex(action_uuid, UUID_PATTERN)
+                self.assertTrue(action_uuid.startswith(f"{PLUGIN_ID}."))
+
+    def test_plugin_targets_windows_only(self) -> None:
+        self.assertEqual(
+            self.manifest["OS"],
+            [{"Platform": "windows", "MinimumVersion": "11"}],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

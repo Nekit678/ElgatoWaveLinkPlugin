@@ -1,0 +1,64 @@
+# Wave Link for Stream Dock
+
+Неофициальный плагин для управления Elgato Wave Link 3.x с устройств,
+работающих через приложение MiraBox Stream Dock.
+
+Проект находится на начальном этапе. Сейчас подготовлены транспорт Stream Dock,
+реестр actions, manifest и сборка; управление Wave Link будет добавлено следующим
+этапом.
+
+## Требования
+
+- Windows 11 x64;
+- Python 3.11 или новее;
+- Stream Dock 2.10.179.426 или новее;
+- запущенный Elgato Wave Link 3.x.
+
+## Подготовка окружения
+
+В PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[build,dev]"
+```
+
+## Проверки
+
+```powershell
+python -m unittest discover -s tests -v
+python -m compileall -q src
+ruff check src tests
+ruff format --check src tests
+```
+
+## Сборка
+
+PyInstaller не поддерживает кросс-компиляцию, поэтому Windows-версию плагина
+нужно собирать на Windows:
+
+```powershell
+python -m PyInstaller build.spec
+Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
+```
+
+После сборки каталог `com.nekit678.wave-link.sdPlugin` можно скопировать в:
+
+```text
+%APPDATA%\HotSpot\StreamDock\plugins\
+```
+
+После первого добавления плагина перезапустите Stream Dock. Страница отладки
+доступна по адресу `http://localhost:23519/`.
+
+## Структура
+
+```text
+com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
+src/wave_link_plugin/             Python-пакет
+src/wave_link_plugin/actions/     реализации actions
+tests/                            автоматические проверки
+build.spec                        конфигурация PyInstaller
+```

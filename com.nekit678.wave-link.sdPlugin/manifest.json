@@ -1,0 +1,43 @@
+{
+  "Actions": [
+    {
+      "UUID": "com.nekit678.wave-link.channel-control",
+      "Icon": "assets/icon.svg",
+      "Name": "Channel Control",
+      "Tooltip": "Control a Wave Link channel",
+      "state": 0,
+      "States": [
+        {
+          "Image": "assets/icon.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": true,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad",
+        "Knob"
+      ]
+    }
+  ],
+  "Version": "0.1.0",
+  "Name": "Wave Link",
+  "Icon": "assets/icon.svg",
+  "CategoryIcon": "assets/icon.svg",
+  "Category": "Wave Link",
+  "Description": "Control Elgato Wave Link from Stream Dock.",
+  "CodePath": "WaveLinkPlugin.exe",
+  "SDKVersion": 1,
+  "Author": "Nekit678",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "11"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "2.10.179.426"
+  }
+}
