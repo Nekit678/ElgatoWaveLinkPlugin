@@ -54,6 +54,23 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('mixSelect.addEventListener("change"', javascript)
         self.assertIn("settings.mixId", javascript)
 
+    def test_property_inspector_uses_shared_mirabox_client(self) -> None:
+        inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
+        html = (inspector_directory / "channel-control.html").read_text(encoding="utf-8")
+        client = (inspector_directory / "mirabox-sdk.js").read_text(encoding="utf-8")
+        action = (inspector_directory / "channel-control.js").read_text(encoding="utf-8")
+
+        self.assertLess(html.index('src="mirabox-sdk.js"'), html.index('src="channel-control.js"'))
+        self.assertIn("window.connectElgatoStreamDeckSocket", client)
+        self.assertIn("window.MiraBoxPropertyInspector", client)
+        self.assertIn("sendToPlugin(payload)", client)
+        self.assertIn("setSettings(settings)", client)
+        self.assertIn('client.on("connected"', action)
+        self.assertIn("client.sendToPlugin", action)
+        self.assertIn("client.setSettings", action)
+        self.assertNotIn("new WebSocket", action)
+        self.assertNotIn("connectElgatoStreamDeckSocket", action)
+
     def test_channel_control_has_unmuted_and_muted_states(self) -> None:
         action = next(
             action

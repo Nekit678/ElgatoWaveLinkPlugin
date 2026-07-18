@@ -66,6 +66,14 @@ actions, `plugin.py` — runtime и dispatch, а `cli.py` — стандартн
 `UnknownStreamDockEvent`; при необходимости его можно запретить аргументом
 `allow_unknown=False`.
 
+Property Inspector подключает `property-inspector/mirabox-sdk.js` перед своим
+сценарием. Общий клиент устанавливает `connectElgatoStreamDeckSocket`, выполняет
+WebSocket-регистрацию, хранит актуальные settings и изолированно доставляет
+входящие события подписчикам. Конкретный inspector использует глобальный объект
+`MiraBoxPropertyInspector`: подписывается через `on()`, отправляет сообщения
+action через `sendToPlugin()` и сохраняет settings через `setSettings()` или
+`updateSettings()`.
+
 ## Требования
 
 - Windows 11 x64;

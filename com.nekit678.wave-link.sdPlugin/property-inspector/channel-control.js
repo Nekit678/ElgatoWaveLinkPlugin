@@ -1,20 +1,12 @@
 (() => {
   "use strict";
 
+  const client = window.MiraBoxPropertyInspector;
   const channelSelect = document.getElementById("channel");
   const mixSelect = document.getElementById("mix");
   const status = document.getElementById("status");
-  let websocket;
-  let context;
-  let action;
   let settings = {};
   let availableChannels = [];
-
-  function send(message) {
-    if (websocket?.readyState === WebSocket.OPEN) {
-      websocket.send(JSON.stringify(message));
-    }
-  }
 
   function renderMixes(channel, selectedMixId) {
     const mixes = Array.isArray(channel?.mixes) ? channel.mixes : [];
@@ -71,52 +63,33 @@
       delete settings.mixId;
     }
     renderMixes(channel, settings.mixId || "");
-    send({ event: "setSettings", context, payload: settings });
+    client.setSettings(settings);
   });
 
   mixSelect.addEventListener("change", () => {
     settings = { ...settings, mixId: mixSelect.value };
-    send({ event: "setSettings", context, payload: settings });
+    client.setSettings(settings);
   });
 
-  window.connectElgatoStreamDeckSocket = (
-    port,
-    propertyInspectorUUID,
-    registerEvent,
-    _info,
-    actionInfo,
-  ) => {
-    context = propertyInspectorUUID;
-    const parsedActionInfo = JSON.parse(actionInfo);
-    action = parsedActionInfo.action;
-    settings = parsedActionInfo.payload?.settings || {};
-    websocket = new WebSocket(`ws://127.0.0.1:${port}`);
+  client.on("connected", () => {
+    settings = client.settings;
+    client.sendToPlugin({ event: "getChannels" });
+  });
 
-    websocket.addEventListener("open", () => {
-      send({ event: registerEvent, uuid: propertyInspectorUUID });
-      send({
-        event: "sendToPlugin",
-        action,
-        context,
-        payload: { event: "getChannels" },
+  client.on("didReceiveSettings", () => {
+    settings = client.settings;
+    if (availableChannels.length > 0) {
+      renderChannels({
+        channels: availableChannels,
+        selectedChannelId: settings.channelId,
+        selectedMixId: settings.mixId,
       });
-    });
+    }
+  });
 
-    websocket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      if (message.event === "didReceiveSettings") {
-        settings = message.payload?.settings || {};
-        if (availableChannels.length > 0) {
-          renderChannels({
-            channels: availableChannels,
-            selectedChannelId: settings.channelId,
-            selectedMixId: settings.mixId,
-          });
-        }
-      }
-      if (message.event === "sendToPropertyInspector" && message.payload?.event === "channels") {
-        renderChannels(message.payload);
-      }
-    });
-  };
+  client.on("sendToPropertyInspector", (message) => {
+    if (message.payload?.event === "channels") {
+      renderChannels(message.payload);
+    }
+  });
 })();
