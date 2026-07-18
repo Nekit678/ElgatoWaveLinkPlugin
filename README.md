@@ -74,6 +74,24 @@ Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
 После первого добавления плагина перезапустите Stream Dock. Страница отладки
 доступна по адресу `http://localhost:23519/`.
 
+## Просмотр обмена в реальном времени
+
+Все входящие и исходящие JSON-сообщения между Stream Dock и плагином записываются
+в `logs/plugin.log`. При запуске из исходников следить за ними можно в PowerShell:
+
+```powershell
+Get-Content .\logs\plugin.log -Wait -Tail 50
+```
+
+Для установленного плагина:
+
+```powershell
+Get-Content "$env:APPDATA\HotSpot\StreamDock\plugins\com.nekit678.wave-link.sdPlugin\logs\plugin.log" -Wait -Tail 50
+```
+
+В журнале направление сообщения обозначается как `Stream Dock -> Plugin` или
+`Plugin -> Stream Dock`.
+
 ## Автоматические сборки и релизы
 
 GitHub Actions проверяет и собирает Windows-плагин при каждом push в `main` и

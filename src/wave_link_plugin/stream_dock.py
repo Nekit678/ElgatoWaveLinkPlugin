@@ -34,7 +34,9 @@ class WebSocketStreamDockConnection(StreamDockConnection):
         self._ws.close()
 
     def send(self, message: dict[str, Any]) -> None:
-        self._ws.send(json.dumps(message, ensure_ascii=False))
+        raw_message = json.dumps(message, ensure_ascii=False)
+        logger.info("Plugin -> Stream Dock: %s", raw_message)
+        self._ws.send(raw_message)
 
     def _on_open(self, _ws: websocket.WebSocketApp) -> None:
         logger.info("Connected to Stream Dock")
@@ -43,6 +45,7 @@ class WebSocketStreamDockConnection(StreamDockConnection):
             listener.on_stream_dock_connected()
 
     def _on_message(self, _ws: websocket.WebSocketApp, message: str) -> None:
+        logger.info("Stream Dock -> Plugin: %s", message)
         try:
             data = json.loads(message)
         except json.JSONDecodeError:

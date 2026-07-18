@@ -20,8 +20,9 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         connection.set_listener(listener)
 
         connection._on_open(web_socket)
-        connection._on_message(web_socket, '{"event":"keyDown","context":"button"}')
-        connection.send({"event": "setTitle", "payload": {"title": "Микрофон"}})
+        with self.assertLogs("wave_link_plugin.stream_dock", level="INFO") as logs:
+            connection._on_message(web_socket, '{"event":"keyDown","context":"button"}')
+            connection.send({"event": "setTitle", "payload": {"title": "Микрофон"}})
 
         listener.on_stream_dock_connected.assert_called_once_with()
         listener.on_stream_dock_event.assert_called_once_with(
@@ -30,6 +31,16 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         self.assertEqual(
             json.loads(web_socket.send.call_args.args[0]),
             {"event": "setTitle", "payload": {"title": "Микрофон"}},
+        )
+        self.assertIn(
+            "INFO:wave_link_plugin.stream_dock:Stream Dock -> Plugin: "
+            '{"event":"keyDown","context":"button"}',
+            logs.output,
+        )
+        self.assertIn(
+            "INFO:wave_link_plugin.stream_dock:Plugin -> Stream Dock: "
+            '{"event": "setTitle", "payload": {"title": "Микрофон"}}',
+            logs.output,
         )
 
     @patch("wave_link_plugin.stream_dock.websocket.WebSocketApp")
