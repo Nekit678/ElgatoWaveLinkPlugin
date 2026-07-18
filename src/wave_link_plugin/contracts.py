@@ -23,13 +23,14 @@ class ChannelMixState:
 
 @dataclass(frozen=True, slots=True)
 class ChannelState:
-    """Channel data shared between the Wave Link adapter and actions."""
+    """Channel global level, mute state, and per-mix data shared with actions."""
 
     id: str
     name: str
     is_muted: bool
     image: str | None = None
     mixes: tuple[ChannelMixState, ...] = ()
+    level: float = 0.0
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
@@ -59,6 +60,21 @@ class WaveLinkPort(Protocol):
 
     @abstractmethod
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]: ...
+
+    @abstractmethod
+    def set_channel_level(
+        self,
+        channel_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[ChannelState]: ...
+
+    @abstractmethod
+    def adjust_channel_level(
+        self,
+        channel_id: str,
+        adjustment: float,
+    ) -> Future[ChannelState]: ...
 
     @abstractmethod
     def toggle_channel_mix_mute(

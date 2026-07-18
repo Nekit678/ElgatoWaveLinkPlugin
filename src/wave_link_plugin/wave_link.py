@@ -137,6 +137,26 @@ class WaveLinkService(WaveLinkPort):
         """Invert a channel's global mute state."""
         return self._submit(self._toggle_channel_mute(channel_id))
 
+    def set_channel_level(
+        self,
+        channel_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[ChannelState]:
+        """Set a channel's global level, optionally fading to it."""
+        target_level = _number_in_range(level, "level", 0.0, 1.0)
+        fade_duration = _number_in_range(fade_seconds, "fade_seconds", 0.0, 5.0)
+        return self._submit(self._set_channel_level(channel_id, target_level, fade_duration))
+
+    def adjust_channel_level(
+        self,
+        channel_id: str,
+        adjustment: float,
+    ) -> Future[ChannelState]:
+        """Adjust a channel's global level by a relative amount."""
+        amount = _number_in_range(adjustment, "adjustment", -0.1, 0.1)
+        return self._submit(self._adjust_channel_level(channel_id, amount))
+
     def toggle_channel_mix_mute(
         self,
         channel_id: str,
@@ -270,6 +290,66 @@ class WaveLinkService(WaveLinkPort):
             state = replace(current, is_muted=is_muted)
             self._update_channel(state)
             return state
+
+    async def _set_channel_level(
+        self,
+        channel_id: str,
+        level: float,
+        fade_seconds: float,
+    ) -> ChannelState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_channel(channel_id)
+            if fade_seconds == 0.0 or current.level == level:
+                await client.set_channel_level(channel_id, level)
+                state = replace(current, level=level)
+                self._update_channel(state)
+                return state
+
+            steps = max(1, ceil(fade_seconds / _FADE_INTERVAL_SECONDS))
+            interval = fade_seconds / steps
+            start_level = current.level
+            state = current
+            for step in range(1, steps + 1):
+                await asyncio.sleep(interval)
+                next_level = start_level + (level - start_level) * step / steps
+                await client.set_channel_level(channel_id, next_level)
+                state = replace(current, level=next_level)
+                self._update_channel(state)
+            return state
+
+    async def _adjust_channel_level(
+        self,
+        channel_id: str,
+        adjustment: float,
+    ) -> ChannelState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_channel(channel_id)
+            level = max(0.0, min(1.0, current.level + adjustment))
+            await client.set_channel_level(channel_id, level)
+            state = replace(current, level=level)
+            self._update_channel(state)
+            return state
+
+    async def _current_channel(
+        self,
+        channel_id: str,
+    ) -> tuple[WaveLinkClient, ChannelState]:
+        client = await self._ensure_connected()
+        mixes = await client.get_mixes()
+        channels = await client.get_channels()
+        states = self._replace_snapshot(channels, mixes)
+        channel = next((item for item in states if item.id == channel_id), None)
+        if channel is None:
+            raise LookupError(f"Wave Link channel not found: {channel_id}")
+        return client, channel
 
     async def _toggle_channel_mix_mute(
         self,
@@ -487,6 +567,7 @@ class WaveLinkService(WaveLinkPort):
                 WaveLinkService._channel_mix_state(channel_mix, mixes)
                 for channel_mix in channel.mixes or ()
             ),
+            level=max(0.0, min(1.0, float(channel.level or 0.0))),
         )
 
     @staticmethod

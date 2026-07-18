@@ -9,6 +9,8 @@ from math import isfinite
 
 from ..mirabox_sdk import JsonCodecDecodeError, JsonObject
 
+ALL_MIX_ID = "all"
+
 
 class ChannelControlType(StrEnum):
     MUTE = "mute"

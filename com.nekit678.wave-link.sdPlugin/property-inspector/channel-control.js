@@ -86,7 +86,9 @@
       status.textContent = `Press the key to adjust this channel by ${adjust.value}%.`;
       return;
     }
-    status.textContent = "Press the key or dial to mute or unmute this channel in the selected mix.";
+    status.textContent = mixSelect.value === "all"
+      ? "Press the key or dial to mute or unmute this channel globally."
+      : "Press the key or dial to mute or unmute this channel in the selected mix.";
   }
 
   function renderMixes(channel, selectedMixId) {
@@ -156,7 +158,9 @@
 
   channelSelect.addEventListener("change", () => {
     const channel = availableChannels.find((item) => item.id === channelSelect.value);
-    const firstMixId = Array.isArray(channel?.mixes) ? channel.mixes[0]?.id : undefined;
+    const firstMixId = Array.isArray(channel?.mixes)
+      ? channel.mixes.find((mix) => mix?.id !== "all")?.id || channel.mixes[0]?.id
+      : undefined;
     settings = { ...settings, channelId: channelSelect.value };
     if (typeof firstMixId === "string") {
       settings.mixId = firstMixId;

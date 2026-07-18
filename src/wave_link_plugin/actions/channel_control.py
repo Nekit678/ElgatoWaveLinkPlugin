@@ -25,6 +25,7 @@ from ..mirabox_sdk import (
     WillDisappearEvent,
 )
 from .channel_control_models import (
+    ALL_MIX_ID,
     CHANNEL_CONTROL_SETTINGS_CODEC,
     CHANNELS_MESSAGE_CODEC,
     GET_CHANNELS_REQUEST_CODEC,
@@ -327,6 +328,12 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if selection is None:
             return
         wave_link, channel, channel_mix = selection
+        if channel_mix is None:
+            self._watch(
+                wave_link.toggle_channel_mute(channel.id),
+                "toggle channel mute",
+            )
+            return
         self._watch(
             wave_link.toggle_channel_mix_mute(channel.id, channel_mix.id),
             "toggle channel mix mute",
@@ -337,6 +344,16 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if selection is None:
             return
         wave_link, channel, channel_mix = selection
+        if channel_mix is None:
+            self._watch(
+                wave_link.set_channel_level(
+                    channel.id,
+                    self.settings.set_level,
+                    self.settings.fade_seconds,
+                ),
+                "set channel level",
+            )
+            return
         self._watch(
             wave_link.set_channel_mix_level(
                 channel.id,
@@ -352,6 +369,15 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if selection is None:
             return
         wave_link, channel, channel_mix = selection
+        if channel_mix is None:
+            self._watch(
+                wave_link.adjust_channel_level(
+                    channel.id,
+                    self.settings.adjustment,
+                ),
+                "adjust channel level",
+            )
+            return
         self._watch(
             wave_link.adjust_channel_mix_level(
                 channel.id,
@@ -363,14 +389,14 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
 
     def _operation_selection(
         self,
-    ) -> tuple[WaveLinkPort, ChannelState, ChannelMixState] | None:
+    ) -> tuple[WaveLinkPort, ChannelState, ChannelMixState | None] | None:
         wave_link = self._wave_link
         if wave_link is None:
             self.show_alert()
             return None
 
         channel, channel_mix = self._resolve_selection(wave_link.channels)
-        if channel is None or channel_mix is None:
+        if channel is None or (channel_mix is None and self.settings.mix_id != ALL_MIX_ID):
             self.show_alert()
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
             return None
@@ -403,7 +429,22 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             return
 
         self.set_title("")
-        if channel_mix is None:
+        if self.settings.mix_id == ALL_MIX_ID:
+            self.set_state(int(channel.is_muted))
+            self._set_key_image(
+                _render_channel_mix_image(
+                    channel.image,
+                    None,
+                    ALL_MIX_ID,
+                    ALL_MIX_ID,
+                    "All",
+                    channel.level,
+                    channel.is_muted,
+                    self._configured_percentage_text(),
+                    self.settings.control_type,
+                )
+            )
+        elif channel_mix is None:
             self.set_state(1)
             self._set_key_image(
                 _render_channel_mix_image(
@@ -458,15 +499,20 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             channels[0],
         )
         mix_id = self.settings.mix_id
-        channel_mix = next(
-            (item for item in channel.mixes if item.id == mix_id),
-            channel.mixes[0] if channel.mixes else None,
-        )
+        if mix_id == ALL_MIX_ID:
+            channel_mix = None
+            selected_mix_id = ALL_MIX_ID
+        else:
+            channel_mix = next(
+                (item for item in channel.mixes if item.id == mix_id),
+                channel.mixes[0] if channel.mixes else None,
+            )
+            selected_mix_id = channel_mix.id if channel_mix is not None else None
 
         settings = replace(
             self.settings,
             channel_id=channel.id,
-            mix_id=channel_mix.id if channel_mix is not None else None,
+            mix_id=selected_mix_id,
         )
         if settings != self.settings:
             self.set_settings(settings)
@@ -489,9 +535,12 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                     ChannelOption(
                         id=channel.id,
                         name=channel.name,
-                        mixes=tuple(
-                            MixOption(id=channel_mix.id, name=channel_mix.name)
-                            for channel_mix in channel.mixes
+                        mixes=(
+                            MixOption(id=ALL_MIX_ID, name="All"),
+                            *(
+                                MixOption(id=channel_mix.id, name=channel_mix.name)
+                                for channel_mix in channel.mixes
+                            ),
                         ),
                     )
                     for channel in channels

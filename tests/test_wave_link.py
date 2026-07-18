@@ -23,6 +23,7 @@ class FakeWaveLinkClient:
             Channel(
                 id="microphone",
                 name="Microphone",
+                level=0.8,
                 is_muted=False,
                 image=ImageInfo(img_data=MICROPHONE_IMAGE),
                 mixes=[
@@ -33,6 +34,7 @@ class FakeWaveLinkClient:
             Channel(
                 id="music",
                 name="Music",
+                level=0.6,
                 is_muted=True,
                 mixes=[ChannelMix(id="stream", level=0.9, is_muted=False)],
             ),
@@ -47,6 +49,7 @@ class FakeWaveLinkClient:
         ]
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
+        self.level_calls: list[tuple[str, float]] = []
         self.mix_mute_calls: list[tuple[str, str, bool]] = []
         self.mix_level_calls: list[tuple[str, str, float]] = []
         self.close_calls = 0
@@ -78,6 +81,11 @@ class FakeWaveLinkClient:
         self.mute_calls.append((channel_id, muted))
         channel = next(channel for channel in self.channels if channel.id == channel_id)
         channel.is_muted = muted
+
+    async def set_channel_level(self, channel_id: str, level: float) -> None:
+        self.level_calls.append((channel_id, level))
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        channel.level = level
 
     async def set_channel_mix_mute(
         self,
@@ -125,11 +133,37 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(second.is_muted)
         self.assertEqual(first.image, MICROPHONE_IMAGE)
         self.assertEqual(second.image, MICROPHONE_IMAGE)
+        self.assertEqual(first.level, 0.8)
+        self.assertEqual(second.level, 0.8)
         self.assertEqual(
             self.client.mute_calls,
             [("microphone", True), ("microphone", False)],
         )
         self.assertEqual(snapshots[-1][0], second)
+
+    async def test_set_channel_level_fades_and_publishes_global_level(self) -> None:
+        snapshots: list[tuple[ChannelState, ...]] = []
+        self.service.add_channel_listener(snapshots.append)
+        sleep = AsyncMock()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", sleep):
+            state = await self.service._set_channel_level("microphone", 0.6, 0.2)
+
+        self.assertEqual(
+            self.client.level_calls,
+            [("microphone", 0.7), ("microphone", 0.6)],
+        )
+        self.assertEqual(sleep.await_args_list, [call(0.1), call(0.1)])
+        self.assertEqual(state.level, 0.6)
+        self.assertEqual(snapshots[-1][0], state)
+
+    async def test_adjust_channel_level_uses_fresh_state_and_clamps_result(self) -> None:
+        self.client.channels[0].level = 0.98
+
+        state = await self.service._adjust_channel_level("microphone", 0.1)
+
+        self.assertEqual(state.level, 1.0)
+        self.assertEqual(self.client.level_calls, [("microphone", 1.0)])
 
     async def test_toggle_channel_mix_uses_pair_state_and_publishes_result(self) -> None:
         snapshots: list[tuple[ChannelState, ...]] = []
@@ -252,6 +286,7 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
                 image_name="headphones",
             ),
         )
+        self.assertEqual(channels[0].level, 0.8)
         self.assertEqual(client.close_calls, 1)
 
 

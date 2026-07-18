@@ -56,8 +56,11 @@ class FakeWaveLinkService:
     def __init__(self, channels: tuple[ChannelState, ...]) -> None:
         self.channels = channels
         self.listeners: set[Any] = set()
+        self.toggled_channels: list[str] = []
         self.toggled_pairs: list[tuple[str, str]] = []
+        self.set_channels: list[tuple[str, float, float]] = []
         self.set_pairs: list[tuple[str, str, float, float]] = []
+        self.adjusted_channels: list[tuple[str, float]] = []
         self.adjusted_pairs: list[tuple[str, str, float]] = []
         self.toggle_error: Exception | None = None
 
@@ -75,6 +78,36 @@ class FakeWaveLinkService:
 
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         return completed_future(self.channels)
+
+    def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]:
+        self.toggled_channels.append(channel_id)
+        if self.toggle_error is not None:
+            return completed_future(error=self.toggle_error)
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        return completed_future(channel)
+
+    def set_channel_level(
+        self,
+        channel_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[ChannelState]:
+        self.set_channels.append((channel_id, level, fade_seconds))
+        if self.toggle_error is not None:
+            return completed_future(error=self.toggle_error)
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        return completed_future(channel)
+
+    def adjust_channel_level(
+        self,
+        channel_id: str,
+        adjustment: float,
+    ) -> Future[ChannelState]:
+        self.adjusted_channels.append((channel_id, adjustment))
+        if self.toggle_error is not None:
+            return completed_future(error=self.toggle_error)
+        channel = next(channel for channel in self.channels if channel.id == channel_id)
+        return completed_future(channel)
 
     def toggle_channel_mix_mute(
         self,
@@ -201,6 +234,7 @@ class ChannelControlActionTests(unittest.TestCase):
                 False,
                 MICROPHONE_IMAGE,
                 (self.monitor_mix, self.stream_mix),
+                0.8,
             ),
             ChannelState(
                 "music",
@@ -216,6 +250,7 @@ class ChannelControlActionTests(unittest.TestCase):
                         image_name="stream",
                     ),
                 ),
+                0.6,
             ),
         )
         self.wave_link = FakeWaveLinkService(self.channels)
@@ -347,6 +382,64 @@ class ChannelControlActionTests(unittest.TestCase):
             self.wave_link.toggled_pairs,
             [("microphone", "monitor"), ("microphone", "monitor")],
         )
+
+    def test_all_mix_mute_controls_global_channel_state(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "all", "type": "mute"})
+        action.on_will_appear(self.will_appear_event())
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(self.wave_link.toggled_channels, ["microphone"])
+        self.assertEqual(self.wave_link.toggled_pairs, [])
+        payload = self.messages("sendToPropertyInspector")[-1]["payload"]
+        self.assertEqual(payload["selectedMixId"], "all")
+        rendered_image = self.rendered_image()
+        self.assertIn(">80%</text>", rendered_image)
+        self.assertIn("M17.5146 25", rendered_image)
+
+    def test_all_mix_set_controls_global_channel_level(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "all",
+                "type": "set",
+                "set": 0.4,
+                "fading": 2.0,
+            }
+        )
+        action.on_will_appear(self.will_appear_event())
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(self.wave_link.set_channels, [("microphone", 0.4, 2.0)])
+        self.assertEqual(self.wave_link.set_pairs, [])
+
+    def test_all_mix_adjust_controls_global_channel_level(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "all",
+                "type": "adjust",
+                "adjust": -0.05,
+            }
+        )
+        action.on_will_appear(self.will_appear_event())
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(self.wave_link.adjusted_channels, [("microphone", -0.05)])
+        self.assertEqual(self.wave_link.adjusted_pairs, [])
+
+    def test_all_mix_is_available_when_channel_has_no_mixes(self) -> None:
+        self.wave_link.channels = (ChannelState("microphone", "Microphone", False, level=0.4),)
+        action = self.create_action({"channelId": "microphone", "mixId": "all"})
+
+        action.on_will_appear(self.will_appear_event())
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(self.wave_link.toggled_channels, ["microphone"])
+        payload = self.messages("sendToPropertyInspector")[-1]["payload"]
+        self.assertEqual(payload["channels"][0]["mixes"], [{"id": "all", "name": "All"}])
 
     def test_set_key_sets_configured_level_with_fading(self) -> None:
         action = self.create_action(
@@ -507,7 +600,7 @@ class ChannelControlActionTests(unittest.TestCase):
 
         self.assertEqual(len(self.messages("showAlert")), 1)
 
-    def test_property_inspector_receives_only_mixes_available_for_each_channel(self) -> None:
+    def test_property_inspector_receives_all_and_available_mixes_for_each_channel(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
         action.on_will_appear(self.will_appear_event())
 
@@ -523,13 +616,17 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertEqual(
             payload["channels"][0]["mixes"],
             [
+                {"id": "all", "name": "All"},
                 {"id": "monitor", "name": "Monitor Mix"},
                 {"id": "stream", "name": "Stream Mix"},
             ],
         )
         self.assertEqual(
             payload["channels"][1]["mixes"],
-            [{"id": "stream", "name": "Stream Mix"}],
+            [
+                {"id": "all", "name": "All"},
+                {"id": "stream", "name": "Stream Mix"},
+            ],
         )
         self.assertEqual(payload["selectedMixId"], "monitor")
 
