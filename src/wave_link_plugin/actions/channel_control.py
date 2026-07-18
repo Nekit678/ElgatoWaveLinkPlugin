@@ -76,11 +76,22 @@ def _mix_icon_svg(image_name: str, color: str) -> str | None:
 
     view_box = escape(svg[view_box_start:view_box_end], quote=True)
     body = svg[root_end + 1 : body_end].strip()
+    try:
+        min_x, min_y, width, height = (float(value) for value in view_box.split())
+    except ValueError:
+        logger.warning("Wave Link mix icon viewBox is invalid: %s", filename)
+        return None
+    if width <= 0 or height <= 0:
+        logger.warning("Wave Link mix icon viewBox is invalid: %s", filename)
+        return None
+
+    scale = min(28 / width, 28 / height)
+    translate_x = 21 + (28 - width * scale) / 2 - min_x * scale
+    translate_y = 85 + (28 - height * scale) / 2 - min_y * scale
     return (
-        f'  <svg x="21" y="85" width="28" height="28" viewBox="{view_box}"'
-        ' preserveAspectRatio="xMidYMid meet">\n'
+        f'  <g transform="translate({translate_x:g} {translate_y:g}) scale({scale:g})">\n'
         f"{body}\n"
-        "  </svg>\n"
+        "  </g>\n"
     )
 
 

@@ -151,6 +151,8 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", rendered_image)
         self.assertIn('fill="#C7C9CC"', rendered_image)
         self.assertIn("M16 4.66666", rendered_image)
+        self.assertIn('transform="translate(21 85) scale(0.875)"', rendered_image)
+        self.assertNotIn('<svg x="21"', rendered_image)
         self.assertIn(">75%</text>", rendered_image)
         self.assertIn('stroke="#7A7D82"', rendered_image)
         self.assertIn('stroke-width="8"', rendered_image)
