@@ -289,6 +289,7 @@ def _render_dial_card_image(
     *,
     root_attributes: str = "",
     show_volume_marker: bool = False,
+    canvas_height: int = 100,
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
@@ -332,8 +333,10 @@ def _render_dial_card_image(
     if mix_icon is None:
         mix_icon = _mix_icon_svg_at("mixes", detail_color, 161, 8, 30) or ""
 
+    extra_height = max(0, canvas_height - 100)
+    dial_y_offset = extra_height / 2
     dial_center_x = 79.5
-    dial_center_y = 105.0
+    dial_center_y = 105.0 + dial_y_offset
     tick_paths: list[str] = []
     for index in range(7):
         angle = (210 + index * 20) * pi / 180
@@ -352,7 +355,8 @@ def _render_dial_card_image(
     needle_angle = (210 + 120 * volume_value / 100) * pi / 180
     needle_x = dial_center_x + 34 * cos(needle_angle)
     needle_y = dial_center_y + 34 * sin(needle_angle)
-    arc_path = "M32.7346 78A54 54 0 0 1 126.265 78"
+    arc_y = 78 + dial_y_offset
+    arc_path = f"M32.7346 {arc_y:g}A54 54 0 0 1 126.265 {arc_y:g}"
     arc_length = 36 * pi
     visible_arc_length = arc_length * clamped_scale
 
@@ -366,24 +370,29 @@ def _render_dial_card_image(
         if show_volume_marker
         else ""
     )
+    number_y = 71 + extra_height * 0.6
+    percentage_y = 91 + extra_height * 0.8
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
-        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"'
-        f' viewBox="0 0 200 100" fill="none"{root_attributes}>\n'
+        f' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="{canvas_height}"'
+        f' viewBox="0 0 200 {canvas_height}" fill="none"{root_attributes}>\n'
         "  <defs>\n"
-        '    <linearGradient id="cardFill" x1="200" y1="50" x2="0" y2="50"'
+        f'    <linearGradient id="cardFill" x1="200" y1="{canvas_height / 2:g}"'
+        f' x2="0" y2="{canvas_height / 2:g}"'
         ' gradientUnits="userSpaceOnUse">\n'
         '      <stop stop-color="#383838"/>\n'
         '      <stop offset="1" stop-color="#292929"/>\n'
         "    </linearGradient>\n"
-        '    <linearGradient id="dialFill" x1="79.5" y1="65" x2="79.5" y2="105"'
+        f'    <linearGradient id="dialFill" x1="79.5" y1="{65 + dial_y_offset:g}"'
+        f' x2="79.5" y2="{105 + dial_y_offset:g}"'
         ' gradientUnits="userSpaceOnUse">\n'
         '      <stop stop-color="#FFFFFF" stop-opacity="0.12"/>\n'
         '      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/>\n'
         "    </linearGradient>\n"
         '    <clipPath id="titleClip"><rect x="47" y="6" width="108" height="35"/></clipPath>\n'
         "  </defs>\n"
-        f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="14"'
+        f'  <rect x="0.75" y="0.75" width="198.5" height="{canvas_height - 1.5:g}"'
+        ' rx="14"'
         f' fill="url(#cardFill)" stroke="{border}" stroke-width="1.5"/>\n'
         '  <path d="M14 1.5H186C193 1.5 198.5 7 198.5 14" stroke="#FFFFFF"'
         ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
@@ -403,9 +412,11 @@ def _render_dial_card_image(
         f"  <path{volume_marker_attributes}"
         f' d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
         ' stroke="#A9ADB2" stroke-width="2.3" stroke-linecap="round"/>\n'
-        f'  <text x="185" y="71" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        f'  <text x="185" y="{number_y:g}" fill="#F4F5F6"'
+        ' font-family="Arial, sans-serif"'
         f' font-size="31" font-weight="700" text-anchor="end">{int(volume_value + 0.5)}</text>\n'
-        '  <text x="185" y="91" fill="#D9DADD" font-family="Arial, sans-serif"'
+        f'  <text x="185" y="{percentage_y:g}" fill="#D9DADD"'
+        ' font-family="Arial, sans-serif"'
         ' font-size="17" font-weight="700" text-anchor="end">%</text>\n'
         "</svg>\n"
     )
@@ -449,6 +460,7 @@ def _render_touchbar_image(
         is_muted,
         root_attributes=(f' data-touchbar="true" data-scale-mode="{scale_mode}"'),
         show_volume_marker=scale_mode == "combined",
+        canvas_height=120,
     )
 
 
