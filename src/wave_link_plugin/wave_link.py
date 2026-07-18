@@ -533,7 +533,7 @@ class WaveLinkService(WaveLinkPort):
                 )
                 if sample is not None and isfinite(sample)
             )
-            level = max(samples, default=0.0) / 100.0
+            level = max(samples, default=0.0)
             self._notify_meter_listeners(
                 meter.id,
                 meter.sub_id,

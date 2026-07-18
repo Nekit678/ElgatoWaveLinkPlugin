@@ -305,12 +305,12 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                     MeterEntry(
                         id="microphone",
                         sub_id="monitor",
-                        level_left_percentage=25.0,
-                        level_right_percentage=64.0,
+                        level_left_percentage=0.25,
+                        level_right_percentage=0.64,
                     ),
                     MeterEntry(
                         id="music",
-                        level_left_percentage=150.0,
+                        level_left_percentage=1.5,
                     ),
                 ]
             )
