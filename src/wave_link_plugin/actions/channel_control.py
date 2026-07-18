@@ -68,30 +68,31 @@ def _render_channel_image(image: str | None, is_muted: bool) -> str:
     image_uri = _channel_image_data_uri(image)
     if image_uri is None:
         status_mark = (
-            '  <path d="M78 44L98 68M98 44L78 68" stroke="#E8EAED"'
+            '  <path d="M78 52L98 76M98 52L78 76" stroke="#E8EAED"'
             ' stroke-width="7" stroke-linecap="round"/>\n'
             if is_muted
             else (
-                '  <path d="M78 43C86 51 86 62 78 70" stroke="#E8EAED"'
+                '  <path d="M78 51C86 59 86 70 78 78" stroke="#E8EAED"'
                 ' stroke-width="6" stroke-linecap="round"/>\n'
-                '  <path d="M89 34C102 47 102 66 89 79" stroke="#E8EAED"'
+                '  <path d="M89 42C102 55 102 74 89 87" stroke="#E8EAED"'
                 ' stroke-width="6" stroke-linecap="round"/>\n'
             )
         )
-        icon = f'  <path d="M34 45H49L68 30V82L49 67H34V45Z" fill="#E8EAED"/>\n{status_mark}'
+        icon = f'  <path d="M34 53H49L68 38V90L49 75H34V53Z" fill="#E8EAED"/>\n{status_mark}'
     else:
         icon = (
-            f'  <image href="{escape(image_uri, quote=True)}" x="27" y="18" width="74" '
-            'height="70" preserveAspectRatio="xMidYMid meet"/>\n'
+            f'  <image xlink:href="{escape(image_uri, quote=True)}" x="22" y="22" width="84" '
+            'height="84" preserveAspectRatio="xMidYMid meet"/>\n'
         )
 
     border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
     svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"'
+        '<svg xmlns="http://www.w3.org/2000/svg"'
+        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128"'
         ' viewBox="0 0 128 128" fill="none">\n'
         '  <rect x="5" y="5" width="118" height="118" rx="12"'
         f' fill="#111318" fill-opacity="0.35" stroke="{border}"'
-        ' stroke-width="6"/>\n'
+        ' stroke-width="8"/>\n'
         f"{icon}</svg>\n"
     )
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
@@ -172,7 +173,7 @@ class ChannelControlAction(Action):
 
     def _apply_channels(self, channels: tuple[ChannelState, ...]) -> None:
         if not channels:
-            self.set_title("Wave Link")
+            self.set_title("")
             self.set_state(1)
             self.set_image(_render_channel_image(None, True))
             self._send_channels_to_property_inspector(channels)
@@ -191,7 +192,7 @@ class ChannelControlAction(Action):
             selected = channels[0]
             self.set_settings({**self.settings, "channelId": selected.id})
 
-        self.set_title(selected.name)
+        self.set_title("")
         self.set_state(int(selected.is_muted))
         self.set_image(_render_channel_image(selected.image, selected.is_muted))
         self._send_channels_to_property_inspector(channels)

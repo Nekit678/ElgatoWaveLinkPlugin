@@ -103,10 +103,13 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear({})
 
         self.assertEqual(action.settings["channelId"], "microphone")
-        self.assertEqual(self.messages("setTitle")[-1]["payload"]["title"], "Microphone")
+        self.assertEqual(self.messages("setTitle")[-1]["payload"]["title"], "")
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 0)
         self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", self.rendered_image())
         self.assertIn('stroke="#7A7D82"', self.rendered_image())
+        self.assertIn('stroke-width="8"', self.rendered_image())
+        self.assertIn("xmlns:xlink=", self.rendered_image())
+        self.assertIn("xlink:href=", self.rendered_image())
         self.assertIn(action._on_channels_changed, self.wave_link.listeners)
 
     def test_selected_channel_uses_its_own_image_and_muted_border(self) -> None:
@@ -118,6 +121,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn(f"data:image/gif;base64,{MUSIC_IMAGE}", rendered_image)
         self.assertNotIn(MICROPHONE_IMAGE, rendered_image)
         self.assertIn('stroke="#FF3C4E"', rendered_image)
+        self.assertIn('stroke-width="8"', rendered_image)
 
     def test_key_and_dial_toggle_the_configured_channel(self) -> None:
         action = self.create_action({"channelId": "music"})

@@ -50,6 +50,8 @@ class ManifestTests(unittest.TestCase):
             if action["UUID"] == f"{PLUGIN_ID}.channel-control"
         )
 
+        self.assertEqual(action["Name"], "Channel Level")
+        self.assertEqual(action["Icon"], "assets/channel-level.svg")
         self.assertEqual(len(action["States"]), 2)
 
     def test_action_uuids_are_valid_and_namespaced(self) -> None:

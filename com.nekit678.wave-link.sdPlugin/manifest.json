@@ -2,8 +2,8 @@
   "Actions": [
     {
       "UUID": "com.nekit678.wave-link.channel-control",
-      "Icon": "assets/icon.svg",
-      "Name": "Channel Control",
+      "Icon": "assets/channel-level.svg",
+      "Name": "Channel Level",
       "Tooltip": "Control a Wave Link channel",
       "PropertyInspectorPath": "property-inspector/channel-control.html",
       "state": 0,
