@@ -64,6 +64,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("settings.adjust", javascript)
         self.assertIn('controller === "Knob"', javascript)
         self.assertIn('controller === "SecondaryScreen"', javascript)
+        self.assertIn('{ event: "getChannels", controller }', javascript)
         self.assertIn('"level-meter-and-volume-slider"', javascript)
         self.assertIn('"level-meter"', javascript)
         self.assertIn('"volume-slider"', javascript)

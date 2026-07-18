@@ -569,7 +569,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._last_display_feedback: tuple[object, ...] | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
-        self._controller = event.controller
+        self._update_controller(event.controller)
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         if self._uses_level_meter:
@@ -586,7 +586,8 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             if self._uses_level_meter:
                 wave_link.remove_channel_meter_listener(self._on_channel_meter_changed)
 
-    def on_key_down(self, _event: KeyDownEvent) -> None:
+    def on_key_down(self, event: KeyDownEvent) -> None:
+        self._apply_event_controller(event.controller)
         if self.settings.control_type is ChannelControlType.SET:
             self._set_level()
         elif self.settings.control_type is ChannelControlType.ADJUST:
@@ -594,20 +595,25 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         else:
             self._toggle_mute()
 
-    def on_dial_down(self, _event: DialDownEvent) -> None:
+    def on_dial_down(self, event: DialDownEvent) -> None:
+        self._apply_event_controller(event.controller)
         self._toggle_mute()
 
-    def on_touch_tap(self, _event: TouchTapEvent) -> None:
+    def on_touch_tap(self, event: TouchTapEvent) -> None:
+        self._apply_event_controller(event.controller)
         self._toggle_mute()
 
     def on_dial_rotate(self, event: DialRotateEvent) -> None:
+        self._apply_event_controller(event.controller)
         if event.ticks == 0:
             return
         self._show_volume_preview()
         step = max(0.01, min(0.05, abs(self.settings.adjustment)))
         self._adjust_level(max(-1.0, min(1.0, step * event.ticks)))
 
-    def on_did_receive_settings(self, _event: DidReceiveSettingsEvent) -> None:
+    def on_did_receive_settings(self, event: DidReceiveSettingsEvent) -> None:
+        if event.controller is not None:
+            self._update_controller(event.controller)
         wave_link = self._wave_link
         if wave_link is None:
             return
@@ -624,9 +630,15 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
         if event.message.name != "getChannels":
             return
-        event.decode_message(GET_CHANNELS_REQUEST_CODEC)
-        self._send_channels_to_property_inspector()
+        request = event.decode_message(GET_CHANNELS_REQUEST_CODEC)
+        controller_changed = request.controller is not None and self._update_controller(
+            request.controller
+        )
         wave_link = self._wave_link
+        if controller_changed and wave_link is not None:
+            self._apply_channels(wave_link.channels)
+        else:
+            self._send_channels_to_property_inspector()
         if wave_link is not None:
             self._watch(wave_link.refresh_channels(), "refresh Wave Link channels")
 
@@ -860,6 +872,30 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     def _set_key_image(self, image: str) -> None:
         if self._controller is Controller.KEYPAD:
             self.set_image(image)
+
+    def _update_controller(self, controller: Controller) -> bool:
+        if controller is self._controller:
+            return False
+
+        used_level_meter = self._uses_level_meter
+        self._controller = controller
+        uses_level_meter = self._uses_level_meter
+        self._last_display_feedback = None
+
+        wave_link = self._wave_link
+        if wave_link is not None:
+            if uses_level_meter and not used_level_meter:
+                wave_link.add_channel_meter_listener(self._on_channel_meter_changed)
+            elif used_level_meter and not uses_level_meter:
+                wave_link.remove_channel_meter_listener(self._on_channel_meter_changed)
+        return True
+
+    def _apply_event_controller(self, controller: Controller | None) -> None:
+        if controller is None or not self._update_controller(controller):
+            return
+        wave_link = self._wave_link
+        if wave_link is not None:
+            self._apply_channels(wave_link.channels)
 
     @property
     def _is_encoder(self) -> bool:

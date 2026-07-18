@@ -233,7 +233,7 @@
     isEncoder = controller === "Knob" || controller === "Encoder";
     isTouchBar = controller === "SecondaryScreen";
     renderSettings();
-    client.sendToPlugin({ event: "getChannels" });
+    client.sendToPlugin({ event: "getChannels", controller });
   });
 
   client.on("didReceiveSettings", () => {

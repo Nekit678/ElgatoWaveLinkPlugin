@@ -23,6 +23,8 @@ from wave_link_plugin.mirabox_sdk import (
     JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
+    PropertyInspectorMessage,
+    SendToPluginEvent,
     StreamDockCommand,
     TouchTapEvent,
     WillAppearEvent,
@@ -329,7 +331,7 @@ class ChannelControlActionTests(unittest.TestCase):
         )
 
     @staticmethod
-    def touch_tap_event() -> TouchTapEvent:
+    def touch_tap_event(controller: Controller = Controller.KNOB) -> TouchTapEvent:
         return TouchTapEvent(
             action=ACTION_UUID,
             context="context",
@@ -337,7 +339,7 @@ class ChannelControlActionTests(unittest.TestCase):
             settings={},
             coordinates=Coordinates(0, 0),
             is_in_multi_action=False,
-            controller=Controller.KNOB,
+            controller=controller,
         )
 
     def messages(self, event: str) -> list[dict[str, Any]]:
@@ -813,7 +815,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('data-scale-value="64"', meter_image)
         self.assertIn('x="340" y="53" width="192" height="10"', meter_image)
 
-        action.on_touch_tap(self.touch_tap_event())
+        action.on_touch_tap(self.touch_tap_event(Controller.SECONDARY_SCREEN))
         self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
 
     def test_secondary_screen_can_show_only_volume(self) -> None:
@@ -832,6 +834,46 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertNotIn('data-level-meter="true"', rendered_image)
         self.assertIn('data-volume-slider="true" data-scale-value="75"', rendered_image)
         self.assertIn('x="340" y="53" width="225" height="10"', rendered_image)
+
+    def test_controller_change_replaces_button_image_with_touchbar_feedback(self) -> None:
+        settings = {"channelId": "microphone", "mixId": "monitor"}
+        action = self.create_action(settings)
+        action.on_will_appear(self.will_appear_event(Controller.KEYPAD))
+        self.assertNotIn('data-touchbar="true"', self.rendered_image())
+
+        action.on_did_receive_settings(
+            DidReceiveSettingsEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                settings=settings,
+                coordinates=Coordinates(0, 0),
+                is_in_multi_action=False,
+                controller=Controller.SECONDARY_SCREEN,
+            )
+        )
+
+        self.assertIn('data-touchbar="true"', self.rendered_image())
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
+
+    def test_property_inspector_can_restore_touchbar_controller(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear(self.will_appear_event(Controller.KEYPAD))
+
+        action.on_send_to_plugin(
+            SendToPluginEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                message=PropertyInspectorMessage(
+                    "getChannels",
+                    {"event": "getChannels", "controller": "SecondaryScreen"},
+                ),
+            )
+        )
+
+        self.assertIn('data-touchbar="true"', self.rendered_image())
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
 
     def test_disappearance_unsubscribes_from_channel_events(self) -> None:
         action = self.create_action()

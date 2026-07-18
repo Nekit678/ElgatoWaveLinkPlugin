@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
 
-from ..mirabox_sdk import JsonCodecDecodeError, JsonObject
+from ..mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
 
 ALL_MIX_ID = "all"
 
@@ -40,7 +40,7 @@ class ChannelControlSettings:
 
 @dataclass(frozen=True, slots=True)
 class GetChannelsRequest:
-    pass
+    controller: Controller | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,10 +171,23 @@ class GetChannelsRequestCodec:
         event = _required_string(value, "event")
         if event != "getChannels":
             raise JsonCodecDecodeError("expected 'getChannels'", path=("event",))
-        return GetChannelsRequest()
+        raw_controller = _optional_string(value, "controller")
+        if raw_controller is None:
+            return GetChannelsRequest()
+        try:
+            return GetChannelsRequest(Controller(raw_controller))
+        except ValueError as exc:
+            supported = ", ".join(repr(item.value) for item in Controller)
+            raise JsonCodecDecodeError(
+                f"unsupported controller {raw_controller!r}; expected one of {supported}",
+                path=("controller",),
+            ) from exc
 
     def encode(self, value: GetChannelsRequest) -> JsonObject:
-        return {"event": "getChannels"}
+        result: JsonObject = {"event": "getChannels"}
+        if value.controller is not None:
+            result["controller"] = value.controller.value
+        return result
 
 
 @dataclass(frozen=True, slots=True)
