@@ -37,3 +37,29 @@ class StreamDockConnection(StreamDockSender, Protocol):
 
     @abstractmethod
     def close(self) -> None: ...
+
+
+class StreamDockActionDependencies(Protocol):
+    """Minimum dependency container required by :class:`Action`."""
+
+    stream_dock: StreamDockSender
+
+
+class LifecycleService(Protocol):
+    """A plugin-owned service started and stopped with the Stream Dock runtime."""
+
+    @abstractmethod
+    def start(self) -> None: ...
+
+    @abstractmethod
+    def stop(self) -> None: ...
+
+
+class PluginApplication(Protocol):
+    """Executable plugin lifecycle used by the common CLI runner."""
+
+    @abstractmethod
+    def run(self) -> None: ...
+
+    @abstractmethod
+    def stop(self) -> None: ...

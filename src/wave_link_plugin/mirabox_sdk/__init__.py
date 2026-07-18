@@ -1,5 +1,8 @@
 """Typed MiraBox Stream Dock SDK used by the Wave Link plugin."""
 
+from .action import Action
+from .action_registry import ActionRegistry
+from .cli import build_plugin_argument_parser, parse_plugin_cli_arguments, run_plugin_cli
 from .codecs import (
     JSON_OBJECT_CODEC,
     FunctionalJsonCodec,
@@ -74,7 +77,15 @@ from .events import (
 )
 from .json_types import JsonObject, JsonValue
 from .parser import parse_stream_dock_event
-from .protocols import StreamDockConnection, StreamDockListener, StreamDockSender
+from .plugin import StreamDockPlugin
+from .protocols import (
+    LifecycleService,
+    PluginApplication,
+    StreamDockActionDependencies,
+    StreamDockConnection,
+    StreamDockListener,
+    StreamDockSender,
+)
 from .registration import (
     PluginLaunchArguments,
     RegistrationApplicationInfo,
@@ -87,6 +98,8 @@ from .registration import (
 )
 
 __all__ = [
+    "Action",
+    "ActionRegistry",
     "ActionEvent",
     "ActionPayloadEvent",
     "ApplicationDidLaunchEvent",
@@ -117,12 +130,11 @@ __all__ = [
     "JsonCodecDecodeError",
     "JsonCodecEncodeError",
     "JsonCodecError",
-    "decode_with_codec",
-    "encode_with_codec",
     "JsonValue",
     "KeyDownEvent",
     "KeyEvent",
     "KeyUpEvent",
+    "LifecycleService",
     "LogMessageCommand",
     "MalformedEventError",
     "OpenUrlCommand",
@@ -130,6 +142,7 @@ __all__ = [
     "PropertyInspectorDidDisappearEvent",
     "PropertyInspectorMessage",
     "PluginLaunchArguments",
+    "PluginApplication",
     "RegisterPluginCommand",
     "RegistrationApplicationInfo",
     "RegistrationColors",
@@ -146,10 +159,12 @@ __all__ = [
     "ShowAlertCommand",
     "ShowOkCommand",
     "StreamDockCommand",
+    "StreamDockActionDependencies",
     "StreamDockConnection",
     "StreamDockEvent",
     "StreamDockEventType",
     "StreamDockListener",
+    "StreamDockPlugin",
     "StreamDockProtocolError",
     "StreamDockSender",
     "SystemDidWakeUpEvent",
@@ -162,7 +177,12 @@ __all__ = [
     "WebSocketStreamDockConnection",
     "WillAppearEvent",
     "WillDisappearEvent",
-    "parse_stream_dock_event",
+    "build_plugin_argument_parser",
+    "decode_with_codec",
+    "encode_with_codec",
+    "parse_plugin_cli_arguments",
     "parse_plugin_launch_arguments",
     "parse_registration_info",
+    "parse_stream_dock_event",
+    "run_plugin_cli",
 ]

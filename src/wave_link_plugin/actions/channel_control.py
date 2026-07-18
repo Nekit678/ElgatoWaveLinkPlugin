@@ -238,7 +238,7 @@ def _render_channel_mix_image(
 
 
 @register_action("com.nekit678.wave-link.channel-control")
-class ChannelControlAction(Action[ChannelControlSettings]):
+class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
     """Toggle and display one Wave Link channel's mute state within a mix."""
 
     settings_codec = CHANNEL_CONTROL_SETTINGS_CODEC

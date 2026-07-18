@@ -17,11 +17,12 @@
 Плагин собран как модульный монолит с явными границами:
 
 - `mirabox_sdk/` — изолированный внутренний SDK: объектные модели событий и
-  команд, публичные протоколы, WebSocket-транспорт и преобразование JSON согласно
-  разделам [Received Events](https://sdk.key123.vip/en/guide/events-received.html)
-  и [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
+  команд, публичные протоколы, WebSocket-транспорт, базовый `Action`, реестр
+  actions, полный runtime плагина и общий CLI-runner согласно разделам
+  [Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
+  [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
 - `contracts.py` содержит контракты сервиса Wave Link и общую модель канала;
-- `plugin.py` управляет жизненным циклом и маршрутизирует события;
+- `plugin.py` только связывает универсальный runtime с сервисом Wave Link;
 - `actions/` содержит сценарии конкретных действий;
 - `wave_link.py` изолирует `wavelink-adapter`, фоновый event loop и состояние каналов.
 
@@ -30,11 +31,28 @@
 Реализации явно наследуют соответствующие протоколы с абстрактными методами,
 поэтому незавершённую реализацию нельзя создать.
 
+`ActionRegistry` принадлежит конкретному приложению, поэтому регистрации разных
+плагинов не протекают друг в друга. `StreamDockPlugin` выполняет регистрацию в
+Stream Dock, создаёт и удаляет actions, декодирует settings, маршрутизирует все
+action- и global-события и управляет подключёнными lifecycle-сервисами. Сервисы
+запускаются в порядке объявления и останавливаются в обратном порядке; при
+частичной ошибке запуска останавливаются только уже запущенные сервисы.
+
+`parse_plugin_cli_arguments()` и `run_plugin_cli()` закрывают стандартный запуск
+исполняемого файла: разбирают и проверяют аргументы Stream Dock, создают
+приложение через переданную фабрику и гарантируют его остановку. Поэтому для
+нового плагина достаточно определить контейнер зависимостей, зарегистрировать
+наследников `Action`, передать реестр и доменные сервисы в `StreamDockPlugin`, а
+затем вызвать `run_plugin_cli()` со своей bootstrap-фабрикой. Wire-протокол,
+dispatch и lifecycle повторно реализовывать не требуется.
+
 Внутри `mirabox_sdk` код разделён по назначению: `events.py` содержит входящие
 объектные модели, `commands.py` — исходящие команды, `parser.py` — строгую
-проверку JSON, `errors.py` — диагностические исключения, а `connection.py` —
-WebSocket-транспорт. `registration.py` преобразует параметры запуска и `-info`
-в `PluginLaunchArguments` с вложенными объектными моделями. `codecs.py` задаёт
+проверку JSON, `errors.py` — диагностические исключения, `connection.py` —
+WebSocket-транспорт, `action.py` и `action_registry.py` — модель и реестр
+actions, `plugin.py` — runtime и dispatch, а `cli.py` — стандартный запуск.
+`registration.py` преобразует параметры запуска и `-info` в
+`PluginLaunchArguments` с вложенными объектными моделями. `codecs.py` задаёт
 универсальный `JsonCodec[T]`, с помощью которого plugin-specific settings и
 сообщения Property Inspector преобразуются из wire-JSON в полноценные объекты.
 
