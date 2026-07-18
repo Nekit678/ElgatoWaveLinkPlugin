@@ -275,35 +275,47 @@ class ChannelControlActionTests(unittest.TestCase):
             wave_link=self.wave_link,
         )
 
-    def create_action(self, settings: dict[str, Any] | None = None) -> ChannelControlAction:
+    def create_action(
+        self,
+        settings: dict[str, Any] | None = None,
+        *,
+        context: str = "context",
+    ) -> ChannelControlAction:
         return ChannelControlAction(
             ACTION_UUID,
-            "context",
+            context,
             CHANNEL_CONTROL_SETTINGS_CODEC.decode(settings or {}),
             self.dependencies,
         )
 
     @staticmethod
-    def will_appear_event(controller: Controller = Controller.KEYPAD) -> WillAppearEvent:
+    def will_appear_event(
+        controller: Controller = Controller.KEYPAD,
+        coordinates: Coordinates | None = None,
+    ) -> WillAppearEvent:
         return WillAppearEvent(
             action=ACTION_UUID,
             context="context",
             device="device-uuid",
             settings={},
-            coordinates=Coordinates(0, 0),
+            coordinates=coordinates or Coordinates(0, 0),
             controller=controller,
             is_in_multi_action=False,
         )
 
     @staticmethod
-    def key_down_event() -> KeyDownEvent:
+    def key_down_event(
+        controller: Controller | None = None,
+        coordinates: Coordinates | None = None,
+    ) -> KeyDownEvent:
         return KeyDownEvent(
             action=ACTION_UUID,
             context="context",
             device="device-uuid",
             settings={},
-            coordinates=Coordinates(0, 0),
+            coordinates=coordinates or Coordinates(0, 0),
             is_in_multi_action=False,
+            controller=controller,
         )
 
     @staticmethod
@@ -342,11 +354,15 @@ class ChannelControlActionTests(unittest.TestCase):
             controller=controller,
         )
 
-    def messages(self, event: str) -> list[dict[str, Any]]:
-        return [message for message in self.stream_dock.messages if message["event"] == event]
+    def messages(self, event: str, context: str | None = None) -> list[dict[str, Any]]:
+        return [
+            message
+            for message in self.stream_dock.messages
+            if message["event"] == event and (context is None or message.get("context") == context)
+        ]
 
-    def rendered_image(self) -> str:
-        image = self.messages("setImage")[-1]["payload"]["image"]
+    def rendered_image(self, context: str | None = None) -> str:
+        image = self.messages("setImage", context)[-1]["payload"]["image"]
         prefix = "data:image/svg+xml;base64,"
         self.assertTrue(image.startswith(prefix))
         return base64.b64decode(image.removeprefix(prefix)).decode("utf-8")
@@ -796,7 +812,7 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear(self.will_appear_event(Controller.SECONDARY_SCREEN))
 
         rendered_image = self.rendered_image()
-        self.assertIn('width="800" height="100"', rendered_image)
+        self.assertIn('width="200" height="100"', rendered_image)
         self.assertIn('data-touchbar="true"', rendered_image)
         self.assertIn('data-scale-mode="combined"', rendered_image)
         self.assertIn('data-level-meter="true" data-scale-value="0"', rendered_image)
@@ -813,7 +829,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.wave_link.publish_meter("microphone", "monitor", 0.64)
         meter_image = self.rendered_image()
         self.assertIn('data-scale-value="64"', meter_image)
-        self.assertIn('x="340" y="53" width="192" height="10"', meter_image)
+        self.assertIn('x="12" y="58" width="79.36" height="8"', meter_image)
 
         action.on_touch_tap(self.touch_tap_event(Controller.SECONDARY_SCREEN))
         self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
@@ -833,7 +849,96 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('data-scale-mode="volume"', rendered_image)
         self.assertNotIn('data-level-meter="true"', rendered_image)
         self.assertIn('data-volume-slider="true" data-scale-value="75"', rendered_image)
-        self.assertIn('x="340" y="53" width="225" height="10"', rendered_image)
+        self.assertIn('x="12" y="58" width="93" height="8"', rendered_image)
+
+    def test_virtual_keypad_coordinates_use_touchbar_mode(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+
+        action.on_will_appear(
+            self.will_appear_event(
+                Controller.KEYPAD,
+                Coordinates(-1, -1),
+            )
+        )
+
+        self.assertIn('data-touchbar="true"', self.rendered_image())
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
+
+    def test_virtual_keypad_press_uses_touchbar_mute_behavior(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "set",
+                "set": 0.35,
+            }
+        )
+        coordinates = Coordinates(-1, -1)
+        action.on_will_appear(self.will_appear_event(Controller.KEYPAD, coordinates))
+
+        action.on_key_down(self.key_down_event(Controller.KEYPAD, coordinates))
+
+        self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
+        self.assertEqual(self.wave_link.set_pairs, [])
+
+    def test_multiple_virtual_keypad_items_keep_independent_feedback(self) -> None:
+        first_context = "touchbar-monitor"
+        second_context = "touchbar-stream"
+        first = self.create_action(
+            {"channelId": "microphone", "mixId": "monitor"},
+            context=first_context,
+        )
+        second = self.create_action(
+            {"channelId": "music", "mixId": "stream"},
+            context=second_context,
+        )
+        virtual_coordinates = Coordinates(-1, -1)
+
+        first.on_will_appear(self.will_appear_event(Controller.KEYPAD, virtual_coordinates))
+        second.on_will_appear(self.will_appear_event(Controller.KEYPAD, virtual_coordinates))
+
+        self.assertEqual(len(self.wave_link.meter_listeners), 2)
+        self.assertIn(">Microphone</text>", self.rendered_image(first_context))
+        self.assertIn(">Music</text>", self.rendered_image(second_context))
+        first_image_count = len(self.messages("setImage", first_context))
+        second_image_count = len(self.messages("setImage", second_context))
+
+        self.wave_link.publish_meter("microphone", "monitor", 0.64)
+
+        self.assertEqual(len(self.messages("setImage", first_context)), first_image_count + 1)
+        self.assertEqual(len(self.messages("setImage", second_context)), second_image_count)
+
+        self.wave_link.publish_meter("music", "stream", 0.42)
+
+        self.assertEqual(len(self.messages("setImage", first_context)), first_image_count + 1)
+        self.assertEqual(len(self.messages("setImage", second_context)), second_image_count + 1)
+
+        first.on_key_down(self.key_down_event(Controller.KEYPAD, virtual_coordinates))
+        second.on_key_down(self.key_down_event(Controller.KEYPAD, virtual_coordinates))
+
+        self.assertEqual(
+            self.wave_link.toggled_pairs,
+            [("microphone", "monitor"), ("music", "stream")],
+        )
+
+    def test_virtual_keypad_is_not_downgraded_by_property_inspector(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear(self.will_appear_event(Controller.KEYPAD, Coordinates(-1, -1)))
+
+        action.on_send_to_plugin(
+            SendToPluginEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                message=PropertyInspectorMessage(
+                    "getChannels",
+                    {"event": "getChannels", "controller": "Keypad"},
+                ),
+            )
+        )
+
+        self.assertIn('data-touchbar="true"', self.rendered_image())
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
 
     def test_controller_change_replaces_button_image_with_touchbar_feedback(self) -> None:
         settings = {"channelId": "microphone", "mixId": "monitor"}
@@ -869,6 +974,22 @@ class ChannelControlActionTests(unittest.TestCase):
                     "getChannels",
                     {"event": "getChannels", "controller": "SecondaryScreen"},
                 ),
+            )
+        )
+
+        self.assertIn('data-touchbar="true"', self.rendered_image())
+        self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
+
+        settings = {"channelId": "microphone", "mixId": "monitor"}
+        action.on_did_receive_settings(
+            DidReceiveSettingsEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                settings=settings,
+                coordinates=Coordinates(0, 0),
+                is_in_multi_action=False,
+                controller=Controller.KEYPAD,
             )
         )
 

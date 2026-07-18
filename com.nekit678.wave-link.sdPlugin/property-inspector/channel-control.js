@@ -230,10 +230,16 @@
   client.on("connected", () => {
     settings = client.settings;
     const controller = client.actionInfo.payload?.controller;
+    const coordinates = client.actionInfo.payload?.coordinates;
     isEncoder = controller === "Knob" || controller === "Encoder";
-    isTouchBar = controller === "SecondaryScreen";
+    isTouchBar =
+      controller === "SecondaryScreen" ||
+      (controller === "Keypad" && coordinates?.column === -1 && coordinates?.row === -1);
     renderSettings();
-    client.sendToPlugin({ event: "getChannels", controller });
+    client.sendToPlugin({
+      event: "getChannels",
+      controller: isTouchBar ? "SecondaryScreen" : controller,
+    });
   });
 
   client.on("didReceiveSettings", () => {

@@ -18,6 +18,7 @@ from ..action_registry import register_action
 from ..contracts import ActionDependencies, ChannelMixState, ChannelState, WaveLinkPort
 from ..mirabox_sdk import (
     Controller,
+    Coordinates,
     DialDownEvent,
     DialRotateEvent,
     DidReceiveSettingsEvent,
@@ -418,47 +419,47 @@ def _render_touchbar_image(
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
         channel_icon = (
-            '  <rect x="14" y="14" width="52" height="52" rx="8" fill="#D83A9D"/>\n'
-            '  <path d="M35 50V30L53 27V45" stroke="#17191D" stroke-width="4"'
+            '  <rect x="9" y="8" width="32" height="32" rx="5" fill="#D83A9D"/>\n'
+            '  <path d="M21 32V19L34 17V29" stroke="#17191D" stroke-width="2.5"'
             ' stroke-linecap="round" stroke-linejoin="round"/>\n'
-            '  <circle cx="30" cy="51" r="6" fill="#17191D"/>\n'
-            '  <circle cx="48" cy="46" r="6" fill="#17191D"/>\n'
+            '  <circle cx="18" cy="33" r="4" fill="#17191D"/>\n'
+            '  <circle cx="31" cy="30" r="4" fill="#17191D"/>\n'
         )
     else:
         channel_icon = (
             f'  <image xlink:href="{escape(channel_image_uri, quote=True)}"'
-            ' x="14" y="14" width="52" height="52" rx="8"'
+            ' x="9" y="8" width="32" height="32" rx="5"'
             ' preserveAspectRatio="xMidYMid meet"/>\n'
         )
 
     detail_color = "#D94B5F" if is_muted else "#D9DADD"
     icon_name = _resolved_mix_icon_name(mix_image_name, mix_id, mix_name)
     mix_icon = (
-        _mix_icon_svg_at(icon_name, detail_color, 80, 54, 24) if icon_name is not None else None
+        _mix_icon_svg_at(icon_name, detail_color, 166, 8, 25) if icon_name is not None else None
     )
     mix_image_uri = _image_data_uri(mix_image) if mix_icon is None else None
     if mix_icon is None and mix_image_uri is not None:
         mix_icon = (
             f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
-            ' x="80" y="54" width="24" height="24"'
+            ' x="166" y="8" width="25" height="25"'
             ' preserveAspectRatio="xMidYMid meet"/>\n'
         )
     if mix_icon is None:
-        mix_icon = _mix_icon_svg_at("mixes", detail_color, 80, 54, 24) or ""
+        mix_icon = _mix_icon_svg_at("mixes", detail_color, 166, 8, 25) or ""
 
     volume_value = max(0.0, min(1.0, level))
     meter_value = max(0.0, min(1.0, level_meter))
-    track_x = 340.0
-    track_width = 300.0
+    track_x = 12.0
+    track_width = 124.0
     if style is ChannelControlStyle.LEVEL_METER:
         scale_mode = "meter"
-        scale_label = "LEVEL METER"
+        scale_label = "LEVEL"
     elif style is ChannelControlStyle.VOLUME_SLIDER:
         scale_mode = "volume"
         scale_label = "VOLUME"
     else:
         scale_mode = "combined"
-        scale_label = "LEVEL  ·  VOLUME"
+        scale_label = "LEVEL · VOLUME"
 
     active_opacity = "0.38" if is_muted else "1"
     meter_bar = ""
@@ -467,32 +468,31 @@ def _render_touchbar_image(
     if scale_mode in {"meter", "combined"}:
         meter_bar = (
             f'  <rect data-level-meter="true" data-scale-value="{meter_value * 100:g}"'
-            f' x="{track_x:g}" y="53" width="{track_width * meter_value:g}" height="10"'
-            f' rx="5" fill="#3CB85B" opacity="{active_opacity}"/>\n'
+            f' x="{track_x:g}" y="58" width="{track_width * meter_value:g}" height="8"'
+            f' rx="4" fill="#3CB85B" opacity="{active_opacity}"/>\n'
         )
     if scale_mode == "volume":
         volume_bar = (
             f'  <rect data-volume-slider="true" data-scale-value="{volume_value * 100:g}"'
-            f' x="{track_x:g}" y="53" width="{track_width * volume_value:g}" height="10"'
-            f' rx="5" fill="#F4F5F6" opacity="{active_opacity}"/>\n'
+            f' x="{track_x:g}" y="58" width="{track_width * volume_value:g}" height="8"'
+            f' rx="4" fill="#F4F5F6" opacity="{active_opacity}"/>\n'
         )
     elif scale_mode == "combined":
         marker_x = track_x + (track_width - 4) * volume_value
         volume_marker = (
             f'  <rect data-volume-marker="true" data-volume-value="{volume_value * 100:g}"'
-            f' x="{marker_x:g}" y="46" width="4" height="24" rx="2"'
+            f' x="{marker_x:g}" y="53" width="4" height="18" rx="2"'
             f' fill="#F4F5F6" stroke="#202226" stroke-width="1" opacity="{active_opacity}"/>\n'
         )
 
     border = "#D94B5F" if is_muted else "#53565B"
-    title = channel_name if len(channel_name) <= 22 else f"{channel_name[:21]}…"
+    title = channel_name if len(channel_name) <= 13 else f"{channel_name[:12]}…"
     subtitle = mix_name or "Mix unavailable"
-    subtitle = subtitle if len(subtitle) <= 24 else f"{subtitle[:23]}…"
+    subtitle = subtitle if len(subtitle) <= 17 else f"{subtitle[:16]}…"
     mute_badge = (
         '  <g data-muted="true">\n'
-        '    <rect x="674" y="15" width="92" height="22" rx="11" fill="#6A2732"/>\n'
-        '    <text x="720" y="30" fill="#FFABB5" font-family="Arial, sans-serif"'
-        ' font-size="12" font-weight="700" text-anchor="middle">MUTED</text>\n'
+        '    <text x="136" y="50" fill="#FF8E9A" font-family="Arial, sans-serif"'
+        ' font-size="8" font-weight="700" text-anchor="end">MUTED</text>\n'
         "  </g>\n"
         if is_muted
         else ""
@@ -500,43 +500,42 @@ def _render_touchbar_image(
 
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
-        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="800" height="100"'
-        f' viewBox="0 0 800 100" fill="none" data-touchbar="true"'
+        ' xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"'
+        f' viewBox="0 0 200 100" fill="none" data-touchbar="true"'
         f' data-scale-mode="{scale_mode}">\n'
         "  <defs>\n"
-        '    <linearGradient id="touchbarFill" x1="800" y1="50" x2="0" y2="50"'
+        '    <linearGradient id="touchbarFill" x1="200" y1="50" x2="0" y2="50"'
         ' gradientUnits="userSpaceOnUse">\n'
         '      <stop stop-color="#383838"/>\n'
         '      <stop offset="1" stop-color="#292929"/>\n'
         "    </linearGradient>\n"
         '    <clipPath id="touchbarTitleClip">'
-        '<rect x="79" y="10" width="238" height="38"/></clipPath>\n'
+        '<rect x="47" y="7" width="112" height="34"/></clipPath>\n'
         '    <clipPath id="touchbarMixClip">'
-        '<rect x="111" y="50" width="206" height="32"/></clipPath>\n'
+        '<rect x="12" y="74" width="124" height="20"/></clipPath>\n'
         "  </defs>\n"
-        f'  <rect x="0.75" y="0.75" width="798.5" height="98.5" rx="14"'
+        f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="12"'
         f' fill="url(#touchbarFill)" stroke="{border}" stroke-width="1.5"/>\n'
-        '  <path d="M14 1.5H786C793 1.5 798.5 7 798.5 14" stroke="#FFFFFF"'
+        '  <path d="M13 1.5H187C193.5 1.5 198.5 6.5 198.5 13" stroke="#FFFFFF"'
         ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
         f"{channel_icon}"
-        f'  <text x="80" y="39" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        ' font-size="25" font-weight="700" clip-path="url(#touchbarTitleClip)">'
+        f'  <text x="47" y="31" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        ' font-size="19" font-weight="700" clip-path="url(#touchbarTitleClip)">'
         f"{escape(title)}</text>\n"
         f"{mix_icon}"
-        f'  <text x="112" y="71" fill="{detail_color}" font-family="Arial, sans-serif"'
-        ' font-size="16" font-weight="600" clip-path="url(#touchbarMixClip)">'
+        f'  <text x="12" y="89" fill="{detail_color}" font-family="Arial, sans-serif"'
+        ' font-size="11" font-weight="600" clip-path="url(#touchbarMixClip)">'
         f"{escape(subtitle)}</text>\n"
-        '  <path d="M320 17V83" stroke="#FFFFFF" stroke-opacity="0.1"/>\n'
-        f'  <text x="{track_x:g}" y="37" fill="#BFC2C6" font-family="Arial, sans-serif"'
-        f' font-size="13" font-weight="700" letter-spacing="1">{scale_label}</text>\n'
-        f'  <rect x="{track_x:g}" y="53" width="{track_width:g}" height="10" rx="5"'
+        f'  <text x="{track_x:g}" y="50" fill="#BFC2C6" font-family="Arial, sans-serif"'
+        f' font-size="8" font-weight="700" letter-spacing="0.7">{scale_label}</text>\n'
+        f'  <rect x="{track_x:g}" y="58" width="{track_width:g}" height="8" rx="4"'
         ' fill="#090A0C" fill-opacity="0.65"/>\n'
         f"{meter_bar}{volume_bar}{volume_marker}{mute_badge}"
-        f'  <text x="780" y="73" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        ' font-size="42" font-weight="700" text-anchor="end">'
+        f'  <text x="190" y="80" fill="#F4F5F6" font-family="Arial, sans-serif"'
+        ' font-size="31" font-weight="700" text-anchor="end">'
         f"{int(volume_value * 100 + 0.5)}</text>\n"
-        '  <text x="782" y="88" fill="#D9DADD" font-family="Arial, sans-serif"'
-        ' font-size="15" font-weight="700" text-anchor="end">%</text>\n'
+        '  <text x="191" y="94" fill="#D9DADD" font-family="Arial, sans-serif"'
+        ' font-size="13" font-weight="700" text-anchor="end">%</text>\n'
         "</svg>\n"
     )
     encoded_svg = base64.b64encode(svg.encode("utf-8")).decode("ascii")
@@ -560,6 +559,7 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._wave_link_service = dependencies.wave_link
         self._wave_link: WaveLinkPort | None = None
         self._controller = Controller.KEYPAD
+        self._controller_override: Controller | None = None
         self._meter_channel_id: str | None = None
         self._meter_mix_id: str | None = None
         self._level_meter = 0.0
@@ -569,7 +569,8 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         self._last_display_feedback: tuple[object, ...] | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
-        self._update_controller(event.controller)
+        self._controller_override = None
+        self._update_controller(self._controller_from_event(event.controller, event.coordinates))
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         if self._uses_level_meter:
@@ -587,7 +588,10 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                 wave_link.remove_channel_meter_listener(self._on_channel_meter_changed)
 
     def on_key_down(self, event: KeyDownEvent) -> None:
-        self._apply_event_controller(event.controller)
+        self._apply_event_controller(event.controller, event.coordinates)
+        if self._uses_level_meter:
+            self._toggle_mute()
+            return
         if self.settings.control_type is ChannelControlType.SET:
             self._set_level()
         elif self.settings.control_type is ChannelControlType.ADJUST:
@@ -596,15 +600,15 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
             self._toggle_mute()
 
     def on_dial_down(self, event: DialDownEvent) -> None:
-        self._apply_event_controller(event.controller)
+        self._apply_event_controller(event.controller, event.coordinates)
         self._toggle_mute()
 
     def on_touch_tap(self, event: TouchTapEvent) -> None:
-        self._apply_event_controller(event.controller)
+        self._apply_event_controller(event.controller, event.coordinates)
         self._toggle_mute()
 
     def on_dial_rotate(self, event: DialRotateEvent) -> None:
-        self._apply_event_controller(event.controller)
+        self._apply_event_controller(event.controller, event.coordinates)
         if event.ticks == 0:
             return
         self._show_volume_preview()
@@ -613,7 +617,9 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
 
     def on_did_receive_settings(self, event: DidReceiveSettingsEvent) -> None:
         if event.controller is not None:
-            self._update_controller(event.controller)
+            self._update_controller(
+                self._controller_from_event(event.controller, event.coordinates)
+            )
         wave_link = self._wave_link
         if wave_link is None:
             return
@@ -631,8 +637,16 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if event.message.name != "getChannels":
             return
         request = event.decode_message(GET_CHANNELS_REQUEST_CODEC)
-        controller_changed = request.controller is not None and self._update_controller(
-            request.controller
+        controller_changed = (
+            request.controller is not None
+            and not (
+                request.controller is Controller.KEYPAD
+                and self._controller is Controller.SECONDARY_SCREEN
+            )
+            and self._update_controller(
+                request.controller,
+                authoritative=True,
+            )
         )
         wave_link = self._wave_link
         if controller_changed and wave_link is not None:
@@ -873,7 +887,16 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
         if self._controller is Controller.KEYPAD:
             self.set_image(image)
 
-    def _update_controller(self, controller: Controller) -> bool:
+    def _update_controller(
+        self,
+        controller: Controller,
+        *,
+        authoritative: bool = False,
+    ) -> bool:
+        if authoritative:
+            self._controller_override = controller
+        elif self._controller_override is not None:
+            controller = self._controller_override
         if controller is self._controller:
             return False
 
@@ -890,8 +913,24 @@ class ChannelControlAction(Action[ChannelControlSettings, ActionDependencies]):
                 wave_link.remove_channel_meter_listener(self._on_channel_meter_changed)
         return True
 
-    def _apply_event_controller(self, controller: Controller | None) -> None:
-        if controller is None or not self._update_controller(controller):
+    @staticmethod
+    def _controller_from_event(
+        controller: Controller,
+        coordinates: Coordinates,
+    ) -> Controller:
+        if controller is Controller.KEYPAD and coordinates.column == -1 and coordinates.row == -1:
+            return Controller.SECONDARY_SCREEN
+        return controller
+
+    def _apply_event_controller(
+        self,
+        controller: Controller | None,
+        coordinates: Coordinates,
+    ) -> None:
+        if controller is None:
+            return
+        resolved_controller = self._controller_from_event(controller, coordinates)
+        if not self._update_controller(resolved_controller):
             return
         wave_link = self._wave_link
         if wave_link is not None:
