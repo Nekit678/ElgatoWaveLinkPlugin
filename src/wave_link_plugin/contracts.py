@@ -16,6 +16,7 @@ class ChannelMixState:
     level: float
     is_muted: bool
     image: str | None = None
+    image_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

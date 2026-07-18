@@ -3,8 +3,11 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import sys
 from concurrent.futures import CancelledError, Future
+from functools import lru_cache
 from html import escape
+from pathlib import Path
 from typing import Any
 
 from ..action import Action
@@ -16,6 +19,85 @@ logger = logging.getLogger(__name__)
 _MAX_CHANNEL_IMAGE_BYTES = 512 * 1024
 _UNMUTED_BORDER = "#7A7D82"
 _MUTED_BORDER = "#FF3C4E"
+_MIX_ICON_FILES = {
+    "mixes": "mixes.svg",
+    "all": "all.svg",
+    "crown": "crown.svg",
+    "face-satisfied": "facesatisfied.svg",
+    "game": "game.svg",
+    "group": "group.svg",
+    "headphones": "headphones.svg",
+    "heart": "heart.svg",
+    "lens": "lens.svg",
+    "logo-obs": "logoobs.svg",
+    "logo-tiktok": "logotiktok.svg",
+    "logo-twitch": "logotwitch.svg",
+    "logo-youtube": "logoyoutube.svg",
+    "person": "person.svg",
+    "podcast": "podcast.svg",
+    "number1": "square1.svg",
+    "number2": "square2.svg",
+    "number3": "square3.svg",
+    "number4": "square4.svg",
+    "number5": "square5.svg",
+    "star": "star.svg",
+    "stream": "stream.svg",
+}
+
+
+def _plugin_bundle_directory() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[3] / "com.nekit678.wave-link.sdPlugin"
+
+
+@lru_cache(maxsize=len(_MIX_ICON_FILES) * 2)
+def _mix_icon_svg(image_name: str, color: str) -> str | None:
+    filename = _MIX_ICON_FILES.get(image_name)
+    if filename is None:
+        return None
+
+    try:
+        svg = (_plugin_bundle_directory() / "assets" / "mix-icons" / filename).read_text(
+            encoding="utf-8"
+        )
+    except OSError:
+        logger.warning("Wave Link mix icon asset is missing: %s", filename)
+        return None
+
+    svg = svg.replace('fill="white"', f'fill="{color}"')
+    root_end = svg.find(">")
+    body_end = svg.rfind("</svg>")
+    view_box_start = svg.find('viewBox="', 0, root_end) + len('viewBox="')
+    view_box_end = svg.find('"', view_box_start, root_end)
+    if root_end < 0 or body_end < root_end or view_box_start < len('viewBox="') or view_box_end < 0:
+        logger.warning("Wave Link mix icon asset is invalid: %s", filename)
+        return None
+
+    view_box = escape(svg[view_box_start:view_box_end], quote=True)
+    body = svg[root_end + 1 : body_end].strip()
+    return (
+        f'  <svg x="21" y="85" width="28" height="28" viewBox="{view_box}"'
+        ' preserveAspectRatio="xMidYMid meet">\n'
+        f"{body}\n"
+        "  </svg>\n"
+    )
+
+
+def _resolved_mix_icon_name(
+    image_name: str | None,
+    mix_id: str | None,
+    mix_name: str | None,
+) -> str | None:
+    if isinstance(image_name, str) and image_name in _MIX_ICON_FILES:
+        return image_name
+
+    identity = f"{mix_id or ''} {mix_name or ''}".casefold()
+    if "stream" in identity:
+        return "stream"
+    if "monitor" in identity or "local" in identity or "headphone" in identity:
+        return "headphones"
+    return None
 
 
 def _image_media_type(data: bytes) -> str | None:
@@ -67,6 +149,9 @@ def _image_data_uri(image: str | None) -> str | None:
 def _render_channel_mix_image(
     channel_image: str | None,
     mix_image: str | None,
+    mix_image_name: str | None,
+    mix_id: str | None,
+    mix_name: str | None,
     level: float,
     is_muted: bool,
 ) -> str:
@@ -86,20 +171,23 @@ def _render_channel_mix_image(
 
     border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
     detail_color = _MUTED_BORDER if is_muted else "#C7C9CC"
-    mix_image_uri = _image_data_uri(mix_image)
-    if mix_image_uri is None:
-        mix_icon = (
-            f'  <path d="M22 101V97C22 89 28 84 35 84C42 84 48 89 48 97V101"'
-            f' stroke="{detail_color}" stroke-width="4" stroke-linecap="round"/>\n'
-            f'  <path d="M22 98V108M48 98V108" stroke="{detail_color}"'
-            ' stroke-width="5" stroke-linecap="round"/>\n'
-        )
-    else:
-        mix_icon = (
-            f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
-            ' x="21" y="85" width="28" height="28"'
-            ' preserveAspectRatio="xMidYMid meet"/>\n'
-        )
+    icon_name = _resolved_mix_icon_name(mix_image_name, mix_id, mix_name)
+    mix_icon = _mix_icon_svg(icon_name, detail_color) if icon_name else None
+    mix_image_uri = _image_data_uri(mix_image) if mix_icon is None else None
+    if mix_icon is None:
+        if mix_image_uri is None:
+            mix_icon = (
+                f'  <path d="M22 101V97C22 89 28 84 35 84C42 84 48 89 48 97V101"'
+                f' stroke="{detail_color}" stroke-width="4" stroke-linecap="round"/>\n'
+                f'  <path d="M22 98V108M48 98V108" stroke="{detail_color}"'
+                ' stroke-width="5" stroke-linecap="round"/>\n'
+            )
+        else:
+            mix_icon = (
+                f'  <image xlink:href="{escape(mix_image_uri, quote=True)}"'
+                ' x="21" y="85" width="28" height="28"'
+                ' preserveAspectRatio="xMidYMid meet"/>\n'
+            )
 
     percentage = int(max(0.0, min(1.0, level)) * 100 + 0.5)
     svg = (
@@ -196,20 +284,33 @@ class ChannelControlAction(Action):
         if channel is None:
             self.set_title("")
             self.set_state(1)
-            self._set_key_image(_render_channel_mix_image(None, None, 0.0, True))
+            self._set_key_image(_render_channel_mix_image(None, None, None, None, None, 0.0, True))
             self._send_channels_to_property_inspector(channels)
             return
 
         self.set_title("")
         if channel_mix is None:
             self.set_state(1)
-            self._set_key_image(_render_channel_mix_image(channel.image, None, 0.0, True))
+            self._set_key_image(
+                _render_channel_mix_image(
+                    channel.image,
+                    None,
+                    None,
+                    None,
+                    None,
+                    0.0,
+                    True,
+                )
+            )
         else:
             self.set_state(int(channel_mix.is_muted))
             self._set_key_image(
                 _render_channel_mix_image(
                     channel.image,
                     channel_mix.image,
+                    channel_mix.image_name,
+                    channel_mix.id,
+                    channel_mix.name,
                     channel_mix.level,
                     channel_mix.is_muted,
                 )

@@ -40,9 +40,9 @@ class FakeWaveLinkClient:
             Mix(
                 id="monitor",
                 name="Monitor Mix",
-                image=ImageInfo(img_data=MONITOR_IMAGE),
+                image=ImageInfo(img_data=MONITOR_IMAGE, name="headphones"),
             ),
-            Mix(id="stream", name="Stream Mix"),
+            Mix(id="stream", name="Stream Mix", image=ImageInfo(name="stream")),
         ]
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
@@ -130,6 +130,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.name, "Monitor Mix")
         self.assertEqual(first.level, 0.75)
         self.assertEqual(first.image, MONITOR_IMAGE)
+        self.assertEqual(first.image_name, "headphones")
         self.assertEqual(
             self.client.mix_mute_calls,
             [
@@ -182,6 +183,7 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
                 level=0.75,
                 is_muted=False,
                 image=MONITOR_IMAGE,
+                image_name="headphones",
             ),
         )
         self.assertEqual(client.close_calls, 1)

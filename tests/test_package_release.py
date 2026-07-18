@@ -39,6 +39,10 @@ class ReleasePackageTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn(f"{BUNDLE_NAME}/manifest.json", names)
                 self.assertIn(f"{BUNDLE_NAME}/assets/icon.svg", names)
+                self.assertIn(
+                    f"{BUNDLE_NAME}/assets/mix-icons/headphones.svg",
+                    names,
+                )
                 self.assertIn(f"{BUNDLE_NAME}/WaveLinkPlugin.exe", names)
                 self.assertEqual(
                     archive.read(f"{BUNDLE_NAME}/WaveLinkPlugin.exe"),

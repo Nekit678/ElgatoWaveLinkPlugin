@@ -390,15 +390,18 @@ class WaveLinkService(WaveLinkPort):
         if mix is None:
             name = mix_id
             image = None
+            image_name = None
         else:
             name = mix.name or mix.id
             image = mix.image.img_data if mix.image is not None else None
+            image_name = mix.image.name if mix.image is not None else None
         return ChannelMixState(
             id=mix_id,
             name=name,
             level=max(0.0, min(1.0, level)),
             is_muted=bool(channel_mix.is_muted),
             image=image,
+            image_name=image_name,
         )
 
     @staticmethod
@@ -413,6 +416,7 @@ class WaveLinkService(WaveLinkPort):
             channel_mix,
             name=mix.name or mix.id,
             image=mix.image.img_data if mix.image is not None else None,
+            image_name=mix.image.name if mix.image is not None else None,
         )
 
     def _notify_listeners(self, channels: tuple[ChannelState, ...]) -> None:

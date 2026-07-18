@@ -81,8 +81,15 @@ class ChannelControlActionTests(unittest.TestCase):
             0.75,
             False,
             MONITOR_IMAGE,
+            "headphones",
         )
-        self.stream_mix = ChannelMixState("stream", "Stream Mix", 0.5, True)
+        self.stream_mix = ChannelMixState(
+            "stream",
+            "Stream Mix",
+            0.5,
+            True,
+            image_name="stream",
+        )
         self.channels = (
             ChannelState(
                 "microphone",
@@ -96,7 +103,15 @@ class ChannelControlActionTests(unittest.TestCase):
                 "Music",
                 True,
                 MUSIC_IMAGE,
-                (ChannelMixState("stream", "Stream Mix", 0.9, False),),
+                (
+                    ChannelMixState(
+                        "stream",
+                        "Stream Mix",
+                        0.9,
+                        False,
+                        image_name="stream",
+                    ),
+                ),
             ),
         )
         self.wave_link = FakeWaveLinkService(self.channels)
@@ -134,12 +149,13 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 0)
         rendered_image = self.rendered_image()
         self.assertIn(f"data:image/png;base64,{MICROPHONE_IMAGE}", rendered_image)
-        self.assertIn(f"data:image/gif;base64,{MONITOR_IMAGE}", rendered_image)
+        self.assertIn('fill="#C7C9CC"', rendered_image)
+        self.assertIn("M16 4.66666", rendered_image)
         self.assertIn(">75%</text>", rendered_image)
         self.assertIn('stroke="#7A7D82"', rendered_image)
         self.assertIn('stroke-width="8"', rendered_image)
         self.assertIn("xmlns:xlink=", rendered_image)
-        self.assertEqual(rendered_image.count("xlink:href="), 2)
+        self.assertEqual(rendered_image.count("xlink:href="), 1)
         self.assertIn(action._on_channels_changed, self.wave_link.listeners)
 
     def test_selected_pair_uses_mix_mute_and_level(self) -> None:
@@ -152,6 +168,21 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn(">50%</text>", rendered_image)
         self.assertIn('stroke="#FF3C4E"', rendered_image)
         self.assertIn('stroke-width="8"', rendered_image)
+        self.assertIn('fill="#FF3C4E"', rendered_image)
+        self.assertIn("M7.0433 5.62917", rendered_image)
+
+    def test_settings_change_updates_mix_icon(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear({})
+        monitor_image = self.rendered_image()
+
+        action.settings = {"channelId": "microphone", "mixId": "stream"}
+        action.on_did_receive_settings(action.settings)
+
+        stream_image = self.rendered_image()
+        self.assertNotEqual(stream_image, monitor_image)
+        self.assertIn("M16 4.66666", monitor_image)
+        self.assertIn("M7.0433 5.62917", stream_image)
 
     def test_key_and_dial_toggle_the_configured_pair(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
@@ -183,6 +214,7 @@ class ChannelControlActionTests(unittest.TestCase):
                             0.42,
                             True,
                             MONITOR_IMAGE,
+                            "headphones",
                         ),
                         self.stream_mix,
                     ),
