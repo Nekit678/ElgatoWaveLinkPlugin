@@ -707,7 +707,9 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('data-level-meter="true"', rendered_image)
         self.assertNotIn('data-volume-slider="true"', rendered_image)
         self.assertIn('data-scale-value="0"', rendered_image)
-        self.assertIn('fill="#3CB85B"', rendered_image)
+        self.assertIn('stroke="#3CB85B"', rendered_image)
+        self.assertIn('stroke-dasharray="0 113.097"', rendered_image)
+        self.assertNotIn('id="scaleClip"', rendered_image)
         self.assertIn("M16 4.66666", rendered_image)
         self.assertIn(
             action._on_channel_meter_changed,
@@ -720,14 +722,17 @@ class ChannelControlActionTests(unittest.TestCase):
 
         self.wave_link.publish_meter("microphone", "monitor", 0.64)
 
-        self.assertIn('data-scale-value="64"', self.rendered_image())
+        meter_image = self.rendered_image()
+        self.assertIn('data-scale-value="64"', meter_image)
+        self.assertIn('stroke-dasharray="72.3823 113.097"', meter_image)
 
         action.on_dial_rotate(self.dial_rotate_event(1))
         volume_image = self.rendered_image()
         self.assertNotIn('data-level-meter="true"', volume_image)
         self.assertIn('data-volume-slider="true"', volume_image)
         self.assertIn('data-scale-value="75"', volume_image)
-        self.assertIn('fill="#F4F5F6"', volume_image)
+        self.assertIn('stroke="#F4F5F6"', volume_image)
+        self.assertIn('stroke-dasharray="84.823 113.097"', volume_image)
 
         action._finish_volume_preview()
         restored_meter_image = self.rendered_image()

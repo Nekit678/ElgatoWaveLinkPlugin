@@ -348,20 +348,9 @@ def _render_encoder_image(
     needle_angle = (210 + 120 * volume_value / 100) * pi / 180
     needle_x = dial_center_x + 34 * cos(needle_angle)
     needle_y = dial_center_y + 34 * sin(needle_angle)
-    arc_path = (
-        "M22.7648 40.4005C21.7675 39.9141 21.3497 38.709 21.8766 37.7326"
-        "C25.9127 30.252 31.8319 23.939 39.063 19.4275"
-        "C46.863 14.5611 55.8748 11.9872 65.0684 12"
-        "C74.262 12.0129 83.2666 14.6119 91.053 19.5001"
-        "C98.2715 24.0317 104.173 30.3613 108.188 37.8531"
-        "C108.712 38.831 108.291 40.0349 107.293 40.5185"
-        "C106.294 41.0021 105.096 40.5821 104.569 39.6061"
-        "C100.884 32.7919 95.4966 27.0339 88.9167 22.9031"
-        "C81.7687 18.4157 73.5026 16.0298 65.0628 16.018"
-        "C56.6231 16.0063 48.3503 18.3691 41.1898 22.8365"
-        "C34.5984 26.9488 29.1944 32.6918 25.4912 39.4957"
-        "C24.9608 40.4702 23.762 40.8869 22.7648 40.4005Z"
-    )
+    arc_path = "M32.7346 78A54 54 0 0 1 126.265 78"
+    arc_length = 36 * pi
+    visible_arc_length = arc_length * clamped_scale
 
     mute_slash = (
         '  <path d="M162 9L190 37" stroke="#D94B5F" stroke-width="3" stroke-linecap="round"/>\n'
@@ -383,9 +372,6 @@ def _render_encoder_image(
         '      <stop stop-color="#FFFFFF" stop-opacity="0.12"/>\n'
         '      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/>\n'
         "    </linearGradient>\n"
-        '    <clipPath id="scaleClip">\n'
-        f'      <rect x="21" y="10" width="{88 * clamped_scale:g}" height="32"/>\n'
-        "    </clipPath>\n"
         '    <clipPath id="titleClip"><rect x="47" y="6" width="108" height="35"/></clipPath>\n'
         "  </defs>\n"
         f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="14"'
@@ -398,12 +384,13 @@ def _render_encoder_image(
         f"{mix_icon}{mute_slash}{''.join(tick_paths)}"
         f'  <circle cx="{dial_center_x:g}" cy="{dial_center_y:g}" r="42.9"'
         ' fill="url(#dialFill)" stroke="#050505" stroke-opacity="0.55" stroke-width="4"/>\n'
-        f'  <path d="{arc_path}" transform="translate(8 38) scale(1.1)"'
-        ' fill="#050607" fill-opacity="0.58"/>\n'
+        f'  <path d="{arc_path}" stroke="#050607" stroke-opacity="0.58"'
+        ' stroke-width="4.4" stroke-linecap="round" fill="none"/>\n'
         f'  <path {scale_attribute} data-scale-kind="{scale_kind}"'
         f' data-scale-value="{scale_percentage:g}" d="{arc_path}"'
-        ' transform="translate(8 38) scale(1.1)"'
-        f' fill="{scale_color}" opacity="{scale_opacity}" clip-path="url(#scaleClip)"/>\n'
+        f' stroke="{scale_color}" stroke-width="4.4" stroke-linecap="round"'
+        f' stroke-dasharray="{visible_arc_length:g} {arc_length:g}"'
+        f' opacity="{scale_opacity}" fill="none"/>\n'
         f'  <path d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
         ' stroke="#A9ADB2" stroke-width="2.3" stroke-linecap="round"/>\n'
         f'  <text x="185" y="71" fill="#F4F5F6" font-family="Arial, sans-serif"'
