@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from .action import Action
 from .contracts import ActionDependencies
 from .mirabox_sdk import JsonObject
 
-ActionType = type[Action]
+ActionType = type[Action[Any]]
 
 _ACTION_TYPES: dict[str, ActionType] = {}
 
@@ -28,11 +29,16 @@ def create_action(
     context: str,
     settings: JsonObject,
     dependencies: ActionDependencies,
-) -> Action | None:
+) -> Action[Any] | None:
     action_type = _ACTION_TYPES.get(action_uuid)
     if action_type is None:
         return None
-    return action_type(action_uuid, context, settings, dependencies)
+    return action_type(
+        action_uuid,
+        context,
+        action_type.decode_settings(settings),
+        dependencies,
+    )
 
 
 def registered_action_uuids() -> frozenset[str]:

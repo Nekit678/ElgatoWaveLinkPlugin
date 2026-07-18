@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -15,13 +16,27 @@ from wave_link_plugin.mirabox_sdk import (
     DeviceInfo,
     DeviceSize,
     DialRotateEvent,
+    FunctionalJsonCodec,
     GetSettingsCommand,
     InvalidFieldError,
+    InvalidPluginLaunchArgumentsError,
+    InvalidRegistrationInfoError,
+    JsonCodecDecodeError,
+    JsonCodecEncodeError,
+    JsonObject,
     KeyDownEvent,
     LogMessageCommand,
     MalformedEventError,
+    PluginLaunchArguments,
     PropertyInspectorMessage,
+    RegistrationApplicationInfo,
+    RegistrationColors,
+    RegistrationDeviceInfo,
+    RegistrationInfo,
+    RegistrationPluginInfo,
     SendToPluginEvent,
+    SendToPropertyInspectorCommand,
+    SetSettingsCommand,
     SetTitleCommand,
     StreamDockConnection,
     TitleAlignment,
@@ -32,8 +47,55 @@ from wave_link_plugin.mirabox_sdk import (
     UnsupportedEventError,
     WebSocketStreamDockConnection,
     WillAppearEvent,
+    parse_plugin_launch_arguments,
+    parse_registration_info,
     parse_stream_dock_event,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class ExampleSettings:
+    channel_id: str
+
+
+def decode_example_settings(value: JsonObject) -> ExampleSettings:
+    channel_id = value.get("channelId")
+    if not isinstance(channel_id, str):
+        raise JsonCodecDecodeError("expected string", path=("channelId",))
+    return ExampleSettings(channel_id)
+
+
+def encode_example_settings(value: ExampleSettings) -> JsonObject:
+    return {"channelId": value.channel_id}
+
+
+EXAMPLE_SETTINGS_CODEC = FunctionalJsonCodec(
+    decoder=decode_example_settings,
+    encoder=encode_example_settings,
+)
+
+
+def registration_info_data() -> JsonObject:
+    return {
+        "application": {
+            "font": "HarmonyOS Sans",
+            "language": "en",
+            "platform": "windows",
+            "platformVersion": "11",
+            "version": "2.10",
+        },
+        "colors": {"highlightColor": "#0078FFFF"},
+        "devicePixelRatio": 1.25,
+        "devices": [
+            {
+                "id": "device-uuid",
+                "name": "N4ProE",
+                "type": 0,
+                "size": {"columns": 5, "rows": 3},
+            }
+        ],
+        "plugin": {"uuid": "plugin-uuid", "version": "0.1.0"},
+    }
 
 
 class MiraBoxSdkPackageTests(unittest.TestCase):
@@ -53,6 +115,182 @@ class MiraBoxSdkPackageTests(unittest.TestCase):
                         self.assertFalse(
                             any(name.name.startswith("wave_link_plugin") for name in node.names)
                         )
+
+
+class StreamDockRegistrationTests(unittest.TestCase):
+    def test_parses_typed_registration_info(self) -> None:
+        info = parse_registration_info(registration_info_data())
+
+        self.assertEqual(
+            info,
+            RegistrationInfo(
+                application=RegistrationApplicationInfo(
+                    language="en",
+                    platform="windows",
+                    platform_version="11",
+                    version="2.10",
+                    font="HarmonyOS Sans",
+                ),
+                colors=RegistrationColors(highlight_color="#0078FFFF"),
+                device_pixel_ratio=1.25,
+                devices=(
+                    RegistrationDeviceInfo(
+                        id="device-uuid",
+                        name="N4ProE",
+                        type=0,
+                        size=DeviceSize(columns=5, rows=3),
+                    ),
+                ),
+                plugin=RegistrationPluginInfo(uuid="plugin-uuid", version="0.1.0"),
+            ),
+        )
+
+    def test_builds_typed_plugin_launch_arguments(self) -> None:
+        arguments = parse_plugin_launch_arguments(
+            port=12345,
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info=registration_info_data(),
+        )
+
+        self.assertEqual(
+            arguments,
+            PluginLaunchArguments(
+                port=12345,
+                plugin_uuid="plugin-uuid",
+                register_event="registerPlugin",
+                info=parse_registration_info(registration_info_data()),
+            ),
+        )
+
+    def test_reports_exact_invalid_registration_path(self) -> None:
+        data = registration_info_data()
+        devices = data["devices"]
+        self.assertIsInstance(devices, list)
+        devices[0]["size"]["rows"] = 0
+
+        with self.assertRaises(InvalidRegistrationInfoError) as caught:
+            parse_registration_info(data)
+
+        self.assertEqual(caught.exception.path, ("devices", 0, "size", "rows"))
+        self.assertEqual(caught.exception.reason, "expected positive integer")
+
+    def test_rejects_plugin_uuid_mismatch(self) -> None:
+        with self.assertRaises(InvalidPluginLaunchArgumentsError) as caught:
+            parse_plugin_launch_arguments(
+                port=12345,
+                plugin_uuid="different-plugin",
+                register_event="registerPlugin",
+                info=registration_info_data(),
+            )
+
+        self.assertEqual(caught.exception.path, ("info", "plugin", "uuid"))
+        self.assertEqual(caught.exception.reason, "must match pluginUUID")
+
+
+class JsonCodecTests(unittest.TestCase):
+    def test_decodes_typed_settings_from_event(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "keyDown",
+                "action": "action-uuid",
+                "context": "button",
+                "device": "device-uuid",
+                "payload": {
+                    "settings": {"channelId": "microphone"},
+                    "coordinates": {"column": 0, "row": 0},
+                    "isInMultiAction": False,
+                },
+            }
+        )
+        self.assertIsInstance(event, KeyDownEvent)
+
+        settings = event.decode_settings(EXAMPLE_SETTINGS_CODEC)
+
+        self.assertEqual(settings, ExampleSettings("microphone"))
+
+    def test_codec_error_includes_event_settings_path(self) -> None:
+        event = parse_stream_dock_event(
+            {
+                "event": "keyDown",
+                "action": "action-uuid",
+                "context": "button",
+                "device": "device-uuid",
+                "payload": {
+                    "settings": {"channelId": 7},
+                    "coordinates": {"column": 0, "row": 0},
+                    "isInMultiAction": False,
+                },
+            }
+        )
+        self.assertIsInstance(event, KeyDownEvent)
+
+        with self.assertRaises(JsonCodecDecodeError) as caught:
+            event.decode_settings(EXAMPLE_SETTINGS_CODEC)
+
+        self.assertEqual(caught.exception.event_name, "keyDown")
+        self.assertEqual(
+            caught.exception.path,
+            ("payload", "settings", "channelId"),
+        )
+
+    def test_builds_settings_command_from_typed_object(self) -> None:
+        command = SetSettingsCommand.from_settings(
+            "button",
+            ExampleSettings("microphone"),
+            EXAMPLE_SETTINGS_CODEC,
+        )
+
+        self.assertEqual(
+            command.to_wire(),
+            {
+                "event": "setSettings",
+                "context": "button",
+                "payload": {"channelId": "microphone"},
+            },
+        )
+
+    def test_converts_typed_property_inspector_payloads_both_ways(self) -> None:
+        event = SendToPluginEvent(
+            action="action-uuid",
+            context="button",
+            message=PropertyInspectorMessage(
+                name="selectChannel",
+                value={"channelId": "microphone"},
+            ),
+        )
+
+        decoded = event.decode_message(EXAMPLE_SETTINGS_CODEC)
+        command = SendToPropertyInspectorCommand.from_payload(
+            "action-uuid",
+            "button",
+            decoded,
+            EXAMPLE_SETTINGS_CODEC,
+        )
+
+        self.assertEqual(decoded, ExampleSettings("microphone"))
+        self.assertEqual(
+            command.to_wire(),
+            {
+                "event": "sendToPropertyInspector",
+                "action": "action-uuid",
+                "context": "button",
+                "payload": {"channelId": "microphone"},
+            },
+        )
+
+    def test_rejects_non_json_codec_output(self) -> None:
+        invalid_codec = FunctionalJsonCodec(
+            decoder=decode_example_settings,
+            encoder=lambda _value: {"invalid": object()},  # type: ignore[dict-item]
+        )
+
+        with self.assertRaises(JsonCodecEncodeError):
+            SetSettingsCommand.from_settings(
+                "button",
+                ExampleSettings("microphone"),
+                invalid_codec,
+            )
 
 
 class StreamDockEventParsingTests(unittest.TestCase):

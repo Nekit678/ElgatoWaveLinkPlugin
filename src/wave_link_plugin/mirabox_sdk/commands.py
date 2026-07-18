@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import TypeVar
 
+from .codecs import JsonCodec, encode_with_codec
 from .json_types import JsonObject
+
+PayloadT = TypeVar("PayloadT")
 
 
 class StreamDockCommand(ABC):
@@ -27,6 +31,16 @@ class SendToPropertyInspectorCommand(StreamDockCommand):
     action: str
     context: str
     payload: JsonObject
+
+    @classmethod
+    def from_payload(
+        cls,
+        action: str,
+        context: str,
+        payload: PayloadT,
+        codec: JsonCodec[PayloadT],
+    ) -> SendToPropertyInspectorCommand:
+        return cls(action=action, context=context, payload=encode_with_codec(payload, codec))
 
     def to_wire(self) -> JsonObject:
         return {
@@ -68,6 +82,15 @@ class SetTitleCommand(StreamDockCommand):
 class SetSettingsCommand(StreamDockCommand):
     context: str
     settings: JsonObject
+
+    @classmethod
+    def from_settings(
+        cls,
+        context: str,
+        settings: PayloadT,
+        codec: JsonCodec[PayloadT],
+    ) -> SetSettingsCommand:
+        return cls(context=context, settings=encode_with_codec(settings, codec))
 
     def to_wire(self) -> JsonObject:
         return {"event": "setSettings", "context": self.context, "payload": self.settings}
@@ -135,6 +158,15 @@ class LogMessageCommand(StreamDockCommand):
 class SetGlobalSettingsCommand(StreamDockCommand):
     context: str
     settings: JsonObject
+
+    @classmethod
+    def from_settings(
+        cls,
+        context: str,
+        settings: PayloadT,
+        codec: JsonCodec[PayloadT],
+    ) -> SetGlobalSettingsCommand:
+        return cls(context=context, settings=encode_with_codec(settings, codec))
 
     def to_wire(self) -> JsonObject:
         return {

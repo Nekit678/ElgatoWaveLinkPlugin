@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from typing import Any, ClassVar, Generic, TypeVar, cast
+
 from .contracts import ActionDependencies
 from .mirabox_sdk import (
+    JSON_OBJECT_CODEC,
     ApplicationDidLaunchEvent,
     ApplicationDidTerminateEvent,
     DeviceDidConnectEvent,
@@ -12,6 +15,7 @@ from .mirabox_sdk import (
     DidReceiveGlobalSettingsEvent,
     DidReceiveSettingsEvent,
     GetSettingsCommand,
+    JsonCodec,
     JsonObject,
     KeyDownEvent,
     KeyUpEvent,
@@ -34,17 +38,23 @@ from .mirabox_sdk import (
     TouchTapEvent,
     WillAppearEvent,
     WillDisappearEvent,
+    decode_with_codec,
 )
 
+SettingsT = TypeVar("SettingsT")
+PayloadT = TypeVar("PayloadT")
 
-class Action:
+
+class Action(Generic[SettingsT]):
     """Base class for one action instance placed on a Stream Dock device."""
+
+    settings_codec: ClassVar[JsonCodec[Any]] = JSON_OBJECT_CODEC
 
     def __init__(
         self,
         action: str,
         context: str,
-        settings: JsonObject,
+        settings: SettingsT,
         dependencies: ActionDependencies,
     ) -> None:
         self.action = action
@@ -66,6 +76,20 @@ class Action:
             )
         )
 
+    def send_typed_to_property_inspector(
+        self,
+        payload: PayloadT,
+        codec: JsonCodec[PayloadT],
+    ) -> None:
+        self._send(
+            SendToPropertyInspectorCommand.from_payload(
+                action=self.action,
+                context=self.context,
+                payload=payload,
+                codec=codec,
+            )
+        )
+
     def set_state(self, state: int) -> None:
         self._send(SetStateCommand(self.context, state))
 
@@ -78,9 +102,22 @@ class Action:
     ) -> None:
         self._send(SetTitleCommand(self.context, title, target, state))
 
-    def set_settings(self, settings: JsonObject) -> None:
+    @classmethod
+    def decode_settings(cls, settings: JsonObject) -> SettingsT:
+        return cast(SettingsT, decode_with_codec(settings, cls.settings_codec))
+
+    def update_settings_from_wire(self, settings: JsonObject) -> None:
+        self.settings = self.decode_settings(settings)
+
+    def set_settings(self, settings: SettingsT) -> None:
         self.settings = settings
-        self._send(SetSettingsCommand(self.context, settings))
+        self._send(
+            SetSettingsCommand.from_settings(
+                context=self.context,
+                settings=settings,
+                codec=cast(JsonCodec[SettingsT], self.settings_codec),
+            )
+        )
 
     def get_settings(self) -> None:
         self._send(GetSettingsCommand(self.context))

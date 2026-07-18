@@ -33,9 +33,16 @@
 Внутри `mirabox_sdk` код разделён по назначению: `events.py` содержит входящие
 объектные модели, `commands.py` — исходящие команды, `parser.py` — строгую
 проверку JSON, `errors.py` — диагностические исключения, а `connection.py` —
-WebSocket-транспорт. `parse_stream_dock_event()` возвращает конкретный класс
-известного события и сообщает точный JSON-путь ошибочного поля через
-`InvalidFieldError`. Корректное событие будущей версии SDK представляется как
+WebSocket-транспорт. `registration.py` преобразует параметры запуска и `-info`
+в `PluginLaunchArguments` с вложенными объектными моделями. `codecs.py` задаёт
+универсальный `JsonCodec[T]`, с помощью которого plugin-specific settings и
+сообщения Property Inspector преобразуются из wire-JSON в полноценные объекты.
+
+`parse_stream_dock_event()` возвращает конкретный класс известного события и
+сообщает точный JSON-путь ошибочного поля через `InvalidFieldError`. Settings
+можно преобразовать вызовом `event.decode_settings(codec)`, а исходящую команду
+создать через `SetSettingsCommand.from_settings(context, settings, codec)`.
+Корректное событие будущей версии SDK представляется как
 `UnknownStreamDockEvent`; при необходимости его можно запретить аргументом
 `allow_unknown=False`.
 

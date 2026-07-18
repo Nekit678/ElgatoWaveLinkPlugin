@@ -6,6 +6,10 @@ from concurrent.futures import Future
 from typing import Any
 
 from wave_link_plugin.actions.channel_control import ChannelControlAction
+from wave_link_plugin.actions.channel_control_models import (
+    CHANNEL_CONTROL_SETTINGS_CODEC,
+    ChannelControlSettings,
+)
 from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
 from wave_link_plugin.mirabox_sdk import (
     Controller,
@@ -137,7 +141,7 @@ class ChannelControlActionTests(unittest.TestCase):
         return ChannelControlAction(
             ACTION_UUID,
             "context",
-            settings or {},
+            CHANNEL_CONTROL_SETTINGS_CODEC.decode(settings or {}),
             self.dependencies,
         )
 
@@ -189,8 +193,8 @@ class ChannelControlActionTests(unittest.TestCase):
 
         action.on_will_appear(self.will_appear_event())
 
-        self.assertEqual(action.settings["channelId"], "microphone")
-        self.assertEqual(action.settings["mixId"], "monitor")
+        self.assertEqual(action.settings.channel_id, "microphone")
+        self.assertEqual(action.settings.mix_id, "monitor")
         self.assertEqual(self.messages("setTitle")[-1]["payload"]["title"], "")
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 0)
         rendered_image = self.rendered_image()
@@ -224,13 +228,14 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear(self.will_appear_event())
         monitor_image = self.rendered_image()
 
-        action.settings = {"channelId": "microphone", "mixId": "stream"}
+        new_settings = {"channelId": "microphone", "mixId": "stream"}
+        action.update_settings_from_wire(new_settings)
         action.on_did_receive_settings(
             DidReceiveSettingsEvent(
                 action=ACTION_UUID,
                 context="context",
                 device="device-uuid",
-                settings=action.settings,
+                settings=new_settings,
                 coordinates=Coordinates(0, 0),
                 is_in_multi_action=False,
             )
@@ -310,7 +315,11 @@ class ChannelControlActionTests(unittest.TestCase):
 
         self.assertEqual(
             action.settings,
-            {"channelId": "microphone", "mixId": "monitor", "other": "value"},
+            ChannelControlSettings(
+                channel_id="microphone",
+                mix_id="monitor",
+                extra={"other": "value"},
+            ),
         )
 
     def test_missing_mix_falls_back_to_first_mix_for_selected_channel(self) -> None:
@@ -318,7 +327,10 @@ class ChannelControlActionTests(unittest.TestCase):
 
         action.on_will_appear(self.will_appear_event())
 
-        self.assertEqual(action.settings, {"channelId": "music", "mixId": "stream"})
+        self.assertEqual(
+            action.settings,
+            ChannelControlSettings(channel_id="music", mix_id="stream"),
+        )
 
     def test_toggle_failure_shows_alert(self) -> None:
         self.wave_link.toggle_error = ConnectionError("Wave Link is offline")

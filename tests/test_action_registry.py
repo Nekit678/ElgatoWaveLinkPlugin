@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from wave_link_plugin import actions  # noqa: F401
 from wave_link_plugin.action_registry import create_action, registered_action_uuids
 from wave_link_plugin.actions.channel_control import ChannelControlAction
+from wave_link_plugin.actions.channel_control_models import ChannelControlSettings
 from wave_link_plugin.contracts import ActionDependencies
 from wave_link_plugin.mirabox_sdk import StreamDockCommand
 
@@ -28,6 +29,7 @@ class ActionRegistryTests(unittest.TestCase):
 
         self.assertIsInstance(action, ChannelControlAction)
         self.assertEqual(action.context, "context")
+        self.assertEqual(action.settings, ChannelControlSettings())
 
     def test_unknown_action_is_not_created(self) -> None:
         self.assertIsNone(create_action("com.example.unknown", "context", {}, self.dependencies))

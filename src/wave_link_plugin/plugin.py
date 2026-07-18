@@ -22,9 +22,11 @@ from .mirabox_sdk import (
     DidReceiveGlobalSettingsEvent,
     DidReceiveSettingsEvent,
     GetGlobalSettingsCommand,
+    JsonCodecDecodeError,
     JsonObject,
     KeyDownEvent,
     KeyUpEvent,
+    PluginLaunchArguments,
     PropertyInspectorDidAppearEvent,
     PropertyInspectorDidDisappearEvent,
     RegisterPluginCommand,
@@ -48,18 +50,17 @@ class Plugin(StreamDockListener):
 
     def __init__(
         self,
-        plugin_uuid: str,
-        register_event: str,
-        info: dict[str, Any],
+        launch_arguments: PluginLaunchArguments,
         *,
         stream_dock: StreamDockConnection,
         wave_link: WaveLinkPort,
     ) -> None:
-        self.actions: dict[str, Action] = {}
+        self.actions: dict[str, Action[Any]] = {}
         self.global_settings: JsonObject = {}
-        self.plugin_uuid = plugin_uuid
-        self.register_event = register_event
-        self.info = info
+        self.launch_arguments = launch_arguments
+        self.plugin_uuid = launch_arguments.plugin_uuid
+        self.register_event = launch_arguments.register_event
+        self.info = launch_arguments.info
         self.stream_dock = stream_dock
         self.wave_link = wave_link
         self._action_dependencies = ActionDependencies(stream_dock, wave_link)
@@ -119,7 +120,14 @@ class Plugin(StreamDockListener):
             return
 
         if isinstance(event, DidReceiveSettingsEvent):
-            action.settings = event.settings
+            try:
+                action.update_settings_from_wire(event.settings)
+            except JsonCodecDecodeError as exc:
+                raise JsonCodecDecodeError(
+                    exc.reason,
+                    event_name=event.event_name,
+                    path=("payload", "settings", *exc.path),
+                ) from exc
             action.on_did_receive_settings(event)
             return
 
@@ -135,12 +143,19 @@ class Plugin(StreamDockListener):
         if event.context in self.actions:
             return
 
-        action = create_action(
-            event.action,
-            event.context,
-            event.settings,
-            self._action_dependencies,
-        )
+        try:
+            action = create_action(
+                event.action,
+                event.context,
+                event.settings,
+                self._action_dependencies,
+            )
+        except JsonCodecDecodeError as exc:
+            raise JsonCodecDecodeError(
+                exc.reason,
+                event_name=event.event_name,
+                path=("payload", "settings", *exc.path),
+            ) from exc
         if action is None:
             logger.error("Unknown action UUID: %s", event.action)
             return
@@ -148,7 +163,7 @@ class Plugin(StreamDockListener):
         action.on_will_appear(event)
 
     @staticmethod
-    def _dispatch_action_event(action: Action, event: ActionEvent) -> None:
+    def _dispatch_action_event(action: Action[Any], event: ActionEvent) -> None:
         if isinstance(event, KeyDownEvent):
             action.on_key_down(event)
         elif isinstance(event, KeyUpEvent):

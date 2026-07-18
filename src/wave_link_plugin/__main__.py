@@ -6,6 +6,11 @@ import logging
 
 from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.logging_config import configure_logging
+from wave_link_plugin.mirabox_sdk import (
+    InvalidPluginLaunchArgumentsError,
+    InvalidRegistrationInfoError,
+    parse_plugin_launch_arguments,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,16 +32,18 @@ def main(argv: list[str] | None = None) -> int:
     except json.JSONDecodeError as exc:
         logger.error("Stream Dock supplied invalid plugin info JSON: %s", exc)
         return 2
-    if not isinstance(info, dict):
-        logger.error("Stream Dock plugin info must be a JSON object")
+    try:
+        launch_arguments = parse_plugin_launch_arguments(
+            port=args.port,
+            plugin_uuid=args.plugin_uuid,
+            register_event=args.register_event,
+            info=info,
+        )
+    except (InvalidPluginLaunchArgumentsError, InvalidRegistrationInfoError) as exc:
+        logger.error("Stream Dock supplied invalid launch arguments: %s", exc)
         return 2
 
-    plugin = build_application(
-        port=args.port,
-        plugin_uuid=args.plugin_uuid,
-        register_event=args.register_event,
-        info=info,
-    )
+    plugin = build_application(launch_arguments)
 
     try:
         plugin.run()

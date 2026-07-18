@@ -1,25 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
-
-from .mirabox_sdk import WebSocketStreamDockConnection
+from .mirabox_sdk import PluginLaunchArguments, WebSocketStreamDockConnection
 from .plugin import Plugin
 from .wave_link import WaveLinkService
 
 
 def build_application(
-    *,
-    port: int,
-    plugin_uuid: str,
-    register_event: str,
-    info: dict[str, Any],
+    launch_arguments: PluginLaunchArguments,
 ) -> Plugin:
     """Build the plugin with its concrete infrastructure adapters."""
 
     return Plugin(
-        plugin_uuid=plugin_uuid,
-        register_event=register_event,
-        info=info,
-        stream_dock=WebSocketStreamDockConnection(port),
+        launch_arguments=launch_arguments,
+        stream_dock=WebSocketStreamDockConnection(launch_arguments.port),
         wave_link=WaveLinkService(),
     )

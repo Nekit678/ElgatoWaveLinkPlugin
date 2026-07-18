@@ -1,5 +1,13 @@
 """Typed MiraBox Stream Dock SDK used by the Wave Link plugin."""
 
+from .codecs import (
+    JSON_OBJECT_CODEC,
+    FunctionalJsonCodec,
+    JsonCodec,
+    JsonObjectCodec,
+    decode_with_codec,
+    encode_with_codec,
+)
 from .commands import (
     GetGlobalSettingsCommand,
     GetSettingsCommand,
@@ -19,6 +27,11 @@ from .commands import (
 from .connection import WebSocketStreamDockConnection
 from .errors import (
     InvalidFieldError,
+    InvalidPluginLaunchArgumentsError,
+    InvalidRegistrationInfoError,
+    JsonCodecDecodeError,
+    JsonCodecEncodeError,
+    JsonCodecError,
     MalformedEventError,
     StreamDockProtocolError,
     UnsupportedEventError,
@@ -62,6 +75,16 @@ from .events import (
 from .json_types import JsonObject, JsonValue
 from .parser import parse_stream_dock_event
 from .protocols import StreamDockConnection, StreamDockListener, StreamDockSender
+from .registration import (
+    PluginLaunchArguments,
+    RegistrationApplicationInfo,
+    RegistrationColors,
+    RegistrationDeviceInfo,
+    RegistrationInfo,
+    RegistrationPluginInfo,
+    parse_plugin_launch_arguments,
+    parse_registration_info,
+)
 
 __all__ = [
     "ActionEvent",
@@ -83,8 +106,19 @@ __all__ = [
     "DidReceiveSettingsEvent",
     "GetGlobalSettingsCommand",
     "GetSettingsCommand",
+    "FunctionalJsonCodec",
     "InvalidFieldError",
+    "InvalidPluginLaunchArgumentsError",
+    "InvalidRegistrationInfoError",
+    "JSON_OBJECT_CODEC",
     "JsonObject",
+    "JsonObjectCodec",
+    "JsonCodec",
+    "JsonCodecDecodeError",
+    "JsonCodecEncodeError",
+    "JsonCodecError",
+    "decode_with_codec",
+    "encode_with_codec",
     "JsonValue",
     "KeyDownEvent",
     "KeyEvent",
@@ -95,7 +129,13 @@ __all__ = [
     "PropertyInspectorDidAppearEvent",
     "PropertyInspectorDidDisappearEvent",
     "PropertyInspectorMessage",
+    "PluginLaunchArguments",
     "RegisterPluginCommand",
+    "RegistrationApplicationInfo",
+    "RegistrationColors",
+    "RegistrationDeviceInfo",
+    "RegistrationInfo",
+    "RegistrationPluginInfo",
     "SendToPluginEvent",
     "SendToPropertyInspectorCommand",
     "SetGlobalSettingsCommand",
@@ -123,4 +163,6 @@ __all__ = [
     "WillAppearEvent",
     "WillDisappearEvent",
     "parse_stream_dock_event",
+    "parse_plugin_launch_arguments",
+    "parse_registration_info",
 ]

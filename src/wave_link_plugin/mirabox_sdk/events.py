@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import ClassVar
+from typing import ClassVar, TypeVar
 
+from .codecs import JsonCodec, decode_with_codec
+from .errors import JsonCodecDecodeError
 from .json_types import JsonObject
+
+DecodedT = TypeVar("DecodedT")
 
 
 class Controller(StrEnum):
@@ -94,6 +98,18 @@ class ActionPayloadEvent(DeviceActionEvent):
     settings: JsonObject
     coordinates: Coordinates
 
+    def decode_settings(self, codec: JsonCodec[DecodedT]) -> DecodedT:
+        """Decode action-owned settings without coupling the protocol to their schema."""
+
+        try:
+            return decode_with_codec(self.settings, codec)
+        except JsonCodecDecodeError as exc:
+            raise JsonCodecDecodeError(
+                exc.reason,
+                event_name=self.event_name,
+                path=("payload", "settings", *exc.path),
+            ) from exc
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WillAppearEvent(ActionPayloadEvent):
@@ -180,6 +196,17 @@ class PropertyInspectorMessage:
     name: str | None
     value: JsonObject
 
+    def decode(self, codec: JsonCodec[DecodedT]) -> DecodedT:
+        """Decode a plugin-defined Property Inspector message."""
+
+        try:
+            return decode_with_codec(self.value, codec)
+        except JsonCodecDecodeError as exc:
+            raise JsonCodecDecodeError(
+                exc.reason,
+                path=("payload", *exc.path),
+            ) from exc
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SendToPluginEvent(ActionEvent):
@@ -187,11 +214,35 @@ class SendToPluginEvent(ActionEvent):
     message: PropertyInspectorMessage
     device: str | None = None
 
+    def decode_message(self, codec: JsonCodec[DecodedT]) -> DecodedT:
+        """Decode the Property Inspector payload and attach event diagnostics."""
+
+        try:
+            return self.message.decode(codec)
+        except JsonCodecDecodeError as exc:
+            raise JsonCodecDecodeError(
+                exc.reason,
+                event_name=self.event_name,
+                path=exc.path,
+            ) from exc
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DidReceiveGlobalSettingsEvent(StreamDockEvent):
     event: ClassVar[StreamDockEventType] = StreamDockEventType.DID_RECEIVE_GLOBAL_SETTINGS
     settings: JsonObject
+
+    def decode_settings(self, codec: JsonCodec[DecodedT]) -> DecodedT:
+        """Decode plugin-owned global settings."""
+
+        try:
+            return decode_with_codec(self.settings, codec)
+        except JsonCodecDecodeError as exc:
+            raise JsonCodecDecodeError(
+                exc.reason,
+                event_name=self.event_name,
+                path=("payload", "settings", *exc.path),
+            ) from exc
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,6 +5,7 @@ import binascii
 import logging
 import sys
 from concurrent.futures import CancelledError, Future
+from dataclasses import replace
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -17,12 +18,20 @@ from ..mirabox_sdk import (
     Controller,
     DialDownEvent,
     DidReceiveSettingsEvent,
-    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     SendToPluginEvent,
     WillAppearEvent,
     WillDisappearEvent,
+)
+from .channel_control_models import (
+    CHANNEL_CONTROL_SETTINGS_CODEC,
+    CHANNELS_MESSAGE_CODEC,
+    GET_CHANNELS_REQUEST_CODEC,
+    ChannelControlSettings,
+    ChannelOption,
+    ChannelsMessage,
+    MixOption,
 )
 
 logger = logging.getLogger(__name__)
@@ -229,14 +238,16 @@ def _render_channel_mix_image(
 
 
 @register_action("com.nekit678.wave-link.channel-control")
-class ChannelControlAction(Action):
+class ChannelControlAction(Action[ChannelControlSettings]):
     """Toggle and display one Wave Link channel's mute state within a mix."""
+
+    settings_codec = CHANNEL_CONTROL_SETTINGS_CODEC
 
     def __init__(
         self,
         action: str,
         context: str,
-        settings: JsonObject,
+        settings: ChannelControlSettings,
         dependencies: ActionDependencies,
     ) -> None:
         super().__init__(action, context, settings, dependencies)
@@ -245,7 +256,7 @@ class ChannelControlAction(Action):
         self._controller = Controller.KEYPAD
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
-        self._controller = event.controller or Controller.KEYPAD
+        self._controller = event.controller
         self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         self._apply_channels(self._wave_link.channels)
@@ -279,6 +290,7 @@ class ChannelControlAction(Action):
     def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
         if event.message.name != "getChannels":
             return
+        event.decode_message(GET_CHANNELS_REQUEST_CODEC)
         self._send_channels_to_property_inspector()
         wave_link = self._wave_link
         if wave_link is not None:
@@ -351,22 +363,22 @@ class ChannelControlAction(Action):
         if not channels:
             return None, None
 
-        channel_id = self.settings.get("channelId")
+        channel_id = self.settings.channel_id
         channel = next(
-            (item for item in channels if isinstance(channel_id, str) and item.id == channel_id),
+            (item for item in channels if item.id == channel_id),
             channels[0],
         )
-        mix_id = self.settings.get("mixId")
+        mix_id = self.settings.mix_id
         channel_mix = next(
-            (item for item in channel.mixes if isinstance(mix_id, str) and item.id == mix_id),
+            (item for item in channel.mixes if item.id == mix_id),
             channel.mixes[0] if channel.mixes else None,
         )
 
-        settings = {**self.settings, "channelId": channel.id}
-        if channel_mix is None:
-            settings.pop("mixId", None)
-        else:
-            settings["mixId"] = channel_mix.id
+        settings = replace(
+            self.settings,
+            channel_id=channel.id,
+            mix_id=channel_mix.id if channel_mix is not None else None,
+        )
         if settings != self.settings:
             self.set_settings(settings)
         return channel, channel_mix
@@ -382,23 +394,23 @@ class ChannelControlAction(Action):
         if channels is None:
             wave_link = self._wave_link
             channels = wave_link.channels if wave_link is not None else ()
-        self.send_to_property_inspector(
-            {
-                "event": "channels",
-                "channels": [
-                    {
-                        "id": channel.id,
-                        "name": channel.name,
-                        "mixes": [
-                            {"id": channel_mix.id, "name": channel_mix.name}
+        self.send_typed_to_property_inspector(
+            ChannelsMessage(
+                channels=tuple(
+                    ChannelOption(
+                        id=channel.id,
+                        name=channel.name,
+                        mixes=tuple(
+                            MixOption(id=channel_mix.id, name=channel_mix.name)
                             for channel_mix in channel.mixes
-                        ],
-                    }
+                        ),
+                    )
                     for channel in channels
-                ],
-                "selectedChannelId": self.settings.get("channelId", ""),
-                "selectedMixId": self.settings.get("mixId", ""),
-            }
+                ),
+                selected_channel_id=self.settings.channel_id or "",
+                selected_mix_id=self.settings.mix_id or "",
+            ),
+            CHANNELS_MESSAGE_CODEC,
         )
 
     def _watch(self, future: Future[Any], operation: str) -> None:

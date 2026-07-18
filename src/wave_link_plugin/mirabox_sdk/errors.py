@@ -51,3 +51,23 @@ class UnsupportedEventError(StreamDockProtocolError):
             event_name=event_name,
             path=("event",),
         )
+
+
+class InvalidRegistrationInfoError(StreamDockProtocolError):
+    """The Stream Dock ``-info`` argument does not match the registration contract."""
+
+
+class InvalidPluginLaunchArgumentsError(StreamDockProtocolError):
+    """The executable launch arguments are inconsistent or outside valid ranges."""
+
+
+class JsonCodecError(StreamDockProtocolError):
+    """Base error raised while converting between JSON objects and typed values."""
+
+
+class JsonCodecDecodeError(JsonCodecError):
+    """A JSON object cannot be decoded into the requested typed value."""
+
+
+class JsonCodecEncodeError(JsonCodecError):
+    """A typed value cannot be encoded as a JSON object."""
