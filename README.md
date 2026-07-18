@@ -16,12 +16,11 @@
 
 Плагин собран как модульный монолит с явными границами:
 
-- `contracts.py` содержит контракты транспорта Stream Dock, сервиса Wave Link и
-  общую модель канала;
-- `stream_dock_messages.py` содержит объектные модели событий и команд согласно
+- `mirabox_sdk/` — изолированный внутренний SDK: объектные модели событий и
+  команд, публичные протоколы, WebSocket-транспорт и преобразование JSON согласно
   разделам [Received Events](https://sdk.key123.vip/en/guide/events-received.html)
   и [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
-- `stream_dock.py` изолирует WebSocket и преобразование JSON-сообщений;
+- `contracts.py` содержит контракты сервиса Wave Link и общую модель канала;
 - `plugin.py` управляет жизненным циклом и маршрутизирует события;
 - `actions/` содержит сценарии конкретных действий;
 - `wave_link.py` изолирует `wavelink-adapter`, фоновый event loop и состояние каналов.
@@ -119,6 +118,7 @@ GitHub Release. Если версия тега не совпадает с кон
 ```text
 com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
 src/wave_link_plugin/             Python-пакет
+src/wave_link_plugin/mirabox_sdk/ внутренний типизированный SDK MiraBox
 src/wave_link_plugin/actions/     реализации actions
 tests/                            автоматические проверки
 scripts/                          упаковка релиза и служебные сценарии

@@ -6,11 +6,11 @@ from typing import Any
 
 import websocket
 
-from .contracts import StreamDockConnection, StreamDockListener
-from .stream_dock_messages import (
+from .messages import (
     StreamDockCommand,
     parse_stream_dock_event,
 )
+from .protocols import StreamDockConnection, StreamDockListener
 
 logger = logging.getLogger(__name__)
 

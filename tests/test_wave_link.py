@@ -159,6 +159,13 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.service.channels[0].mixes[0].name, "Headphones")
 
+    def test_typed_collection_events_replace_channel_and_mix_state(self) -> None:
+        self.service._on_channels_changed(self.client.channels)
+        self.service._on_mixes_changed(self.client.mixes)
+
+        self.assertEqual([channel.id for channel in self.service.channels], ["microphone", "music"])
+        self.assertEqual(self.service.channels[0].mixes[0].name, "Monitor Mix")
+
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
     def test_background_service_connects_refreshes_and_closes(self) -> None:

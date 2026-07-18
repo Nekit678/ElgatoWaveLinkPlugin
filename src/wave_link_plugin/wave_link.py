@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
 from dataclasses import replace
-from typing import Any, TypeVar
+from typing import Any, TypeGuard, TypeVar
 
 from wavelink_adapter import (
     Channel,
@@ -22,6 +22,10 @@ from .contracts import ChannelListener, ChannelMixState, ChannelState, WaveLinkP
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+
+
+def _is_list_of(value: object, item_type: type[_T]) -> TypeGuard[list[_T]]:
+    return isinstance(value, list) and all(isinstance(item, item_type) for item in value)
 
 
 class WaveLinkService(WaveLinkPort):
@@ -287,7 +291,7 @@ class WaveLinkService(WaveLinkPort):
             await client.close()
 
     def _on_channels_changed(self, event: WaveLinkEvent) -> None:
-        if isinstance(event, list) and all(isinstance(item, Channel) for item in event):
+        if _is_list_of(event, Channel):
             self._replace_channels(event)
 
     def _on_channel_changed(self, event: WaveLinkEvent) -> None:
@@ -298,7 +302,7 @@ class WaveLinkService(WaveLinkPort):
         self._update_channel(self._channel_state(event, mixes))
 
     def _on_mixes_changed(self, event: WaveLinkEvent) -> None:
-        if isinstance(event, list) and all(isinstance(item, Mix) for item in event):
+        if _is_list_of(event, Mix):
             self._replace_mixes(event)
 
     def _on_mix_changed(self, event: WaveLinkEvent) -> None:

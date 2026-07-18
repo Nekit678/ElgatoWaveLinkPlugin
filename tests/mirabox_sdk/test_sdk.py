@@ -1,12 +1,14 @@
+"""Tests for the internal typed MiraBox SDK package."""
+
 from __future__ import annotations
 
+import ast
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from wave_link_plugin.contracts import StreamDockConnection
-from wave_link_plugin.stream_dock import WebSocketStreamDockConnection
-from wave_link_plugin.stream_dock_messages import (
+from wave_link_plugin.mirabox_sdk import (
     Controller,
     Coordinates,
     DeviceDidDisconnectEvent,
@@ -19,13 +21,34 @@ from wave_link_plugin.stream_dock_messages import (
     PropertyInspectorMessage,
     SendToPluginEvent,
     SetTitleCommand,
+    StreamDockConnection,
     TitleAlignment,
     TitleParameters,
     TitleParametersDidChangeEvent,
     TouchTapEvent,
+    WebSocketStreamDockConnection,
     WillAppearEvent,
     parse_stream_dock_event,
 )
+
+
+class MiraBoxSdkPackageTests(unittest.TestCase):
+    def test_does_not_import_wave_link_plugin_implementation(self) -> None:
+        sdk_directory = (
+            Path(__file__).resolve().parents[2] / "src" / "wave_link_plugin" / "mirabox_sdk"
+        )
+
+        for path in sdk_directory.glob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            with self.subTest(module=path.name):
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom):
+                        self.assertLessEqual(node.level, 1)
+                        self.assertFalse((node.module or "").startswith("wave_link_plugin"))
+                    elif isinstance(node, ast.Import):
+                        self.assertFalse(
+                            any(name.name.startswith("wave_link_plugin") for name in node.names)
+                        )
 
 
 class StreamDockEventParsingTests(unittest.TestCase):
@@ -241,7 +264,7 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
     def test_declares_stream_dock_contract(self) -> None:
         self.assertIn(StreamDockConnection, WebSocketStreamDockConnection.__mro__)
 
-    @patch("wave_link_plugin.stream_dock.websocket.WebSocketApp")
+    @patch("wave_link_plugin.mirabox_sdk.connection.websocket.WebSocketApp")
     def test_translates_messages_across_websocket_boundary(self, app_factory: Mock) -> None:
         web_socket = app_factory.return_value
         listener = Mock()
@@ -253,7 +276,7 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
         )
 
         connection._on_open(web_socket)
-        with self.assertLogs("wave_link_plugin.stream_dock", level="INFO") as logs:
+        with self.assertLogs("wave_link_plugin.mirabox_sdk.connection", level="INFO") as logs:
             connection._on_message(web_socket, incoming)
             connection.send(SetTitleCommand("button", "Микрофон"))
 
@@ -275,29 +298,29 @@ class WebSocketStreamDockConnectionTests(unittest.TestCase):
             },
         )
         self.assertIn(
-            "INFO:wave_link_plugin.stream_dock:Stream Dock -> Plugin: " + incoming,
+            "INFO:wave_link_plugin.mirabox_sdk.connection:Stream Dock -> Plugin: " + incoming,
             logs.output,
         )
         self.assertIn(
-            "INFO:wave_link_plugin.stream_dock:Plugin -> Stream Dock: "
+            "INFO:wave_link_plugin.mirabox_sdk.connection:Plugin -> Stream Dock: "
             '{"event": "setTitle", "context": "button", '
             '"payload": {"title": "Микрофон", "target": 0}}',
             logs.output,
         )
 
-    @patch("wave_link_plugin.stream_dock.websocket.WebSocketApp")
+    @patch("wave_link_plugin.mirabox_sdk.connection.websocket.WebSocketApp")
     def test_rejects_invalid_inbound_messages(self, app_factory: Mock) -> None:
         listener = Mock()
         connection = WebSocketStreamDockConnection(12345)
         connection.set_listener(listener)
 
-        with self.assertLogs("wave_link_plugin.stream_dock", level="WARNING"):
+        with self.assertLogs("wave_link_plugin.mirabox_sdk.connection", level="WARNING"):
             connection._on_message(app_factory.return_value, "not-json")
             connection._on_message(app_factory.return_value, "[]")
 
         listener.on_stream_dock_event.assert_not_called()
 
-    @patch("wave_link_plugin.stream_dock.websocket.WebSocketApp")
+    @patch("wave_link_plugin.mirabox_sdk.connection.websocket.WebSocketApp")
     def test_delegates_connection_lifecycle(self, app_factory: Mock) -> None:
         web_socket = app_factory.return_value
         connection = WebSocketStreamDockConnection(12345)

@@ -5,18 +5,18 @@ from unittest.mock import Mock, call, patch
 
 from wave_link_plugin.__main__ import main
 from wave_link_plugin.bootstrap import build_application
-from wave_link_plugin.contracts import StreamDockListener
-from wave_link_plugin.plugin import Plugin
-from wave_link_plugin.stream_dock_messages import (
+from wave_link_plugin.mirabox_sdk import (
     GetGlobalSettingsCommand,
     KeyDownEvent,
     RegisterPluginCommand,
+    StreamDockListener,
     TitleAlignment,
     TitleParameters,
     TitleParametersDidChangeEvent,
     TouchTapEvent,
     WillAppearEvent,
 )
+from wave_link_plugin.plugin import Plugin
 
 
 class PluginActionLifecycleTests(unittest.TestCase):

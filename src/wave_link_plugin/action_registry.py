@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from .action import Action
 from .contracts import ActionDependencies
-from .stream_dock_messages import JsonObject
+from .mirabox_sdk import JsonObject
 
 ActionType = type[Action]
 

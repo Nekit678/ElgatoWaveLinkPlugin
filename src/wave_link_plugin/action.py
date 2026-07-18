@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .contracts import ActionDependencies
-from .stream_dock_messages import (
+from .mirabox_sdk import (
     ApplicationDidLaunchEvent,
     ApplicationDidTerminateEvent,
     DeviceDidConnectEvent,

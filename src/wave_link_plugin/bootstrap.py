@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .mirabox_sdk import WebSocketStreamDockConnection
 from .plugin import Plugin
-from .stream_dock import WebSocketStreamDockConnection
 from .wave_link import WaveLinkService
 
 

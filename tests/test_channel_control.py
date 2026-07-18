@@ -7,7 +7,7 @@ from typing import Any
 
 from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
-from wave_link_plugin.stream_dock_messages import (
+from wave_link_plugin.mirabox_sdk import (
     Controller,
     DialDownEvent,
     DidReceiveSettingsEvent,

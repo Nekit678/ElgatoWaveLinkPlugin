@@ -6,7 +6,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Protocol
 
-from .stream_dock_messages import StreamDockCommand, StreamDockEvent
+from .mirabox_sdk import StreamDockSender
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,36 +33,6 @@ class ChannelState:
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
-
-
-class StreamDockSender(Protocol):
-    """Outbound Stream Dock messages available to actions."""
-
-    @abstractmethod
-    def send(self, command: StreamDockCommand) -> None: ...
-
-
-class StreamDockListener(Protocol):
-    """Events emitted by a Stream Dock connection."""
-
-    @abstractmethod
-    def on_stream_dock_connected(self) -> None: ...
-
-    @abstractmethod
-    def on_stream_dock_event(self, event: StreamDockEvent) -> None: ...
-
-
-class StreamDockConnection(StreamDockSender, Protocol):
-    """Lifecycle and messaging boundary for a Stream Dock connection."""
-
-    @abstractmethod
-    def set_listener(self, listener: StreamDockListener) -> None: ...
-
-    @abstractmethod
-    def run_forever(self) -> None: ...
-
-    @abstractmethod
-    def close(self) -> None: ...
 
 
 class WaveLinkPort(Protocol):

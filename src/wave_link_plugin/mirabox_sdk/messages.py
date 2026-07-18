@@ -1,4 +1,4 @@
-"""MiraBox Stream Dock WebSocket message models."""
+"""Typed MiraBox Stream Dock events, commands, and wire conversion."""
 
 from __future__ import annotations
 

@@ -7,7 +7,7 @@ from wave_link_plugin import actions  # noqa: F401
 from wave_link_plugin.action_registry import create_action, registered_action_uuids
 from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.contracts import ActionDependencies
-from wave_link_plugin.stream_dock_messages import StreamDockCommand
+from wave_link_plugin.mirabox_sdk import StreamDockCommand
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 

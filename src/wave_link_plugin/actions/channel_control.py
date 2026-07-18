@@ -13,7 +13,7 @@ from typing import Any
 from ..action import Action
 from ..action_registry import register_action
 from ..contracts import ActionDependencies, ChannelMixState, ChannelState, WaveLinkPort
-from ..stream_dock_messages import (
+from ..mirabox_sdk import (
     Controller,
     DialDownEvent,
     DidReceiveSettingsEvent,

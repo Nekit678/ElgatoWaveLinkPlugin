@@ -8,11 +8,9 @@ from .action import Action
 from .action_registry import create_action
 from .contracts import (
     ActionDependencies,
-    StreamDockConnection,
-    StreamDockListener,
     WaveLinkPort,
 )
-from .stream_dock_messages import (
+from .mirabox_sdk import (
     ActionEvent,
     ApplicationDidLaunchEvent,
     ApplicationDidTerminateEvent,
@@ -32,7 +30,9 @@ from .stream_dock_messages import (
     RegisterPluginCommand,
     SendToPluginEvent,
     SetGlobalSettingsCommand,
+    StreamDockConnection,
     StreamDockEvent,
+    StreamDockListener,
     SystemDidWakeUpEvent,
     TitleParametersDidChangeEvent,
     TouchTapEvent,
