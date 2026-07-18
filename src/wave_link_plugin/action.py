@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from .plugin import Plugin
+from .contracts import ActionDependencies
 
 
 class Action:
@@ -15,15 +13,15 @@ class Action:
         action: str,
         context: str,
         settings: dict[str, Any],
-        plugin: Plugin,
+        dependencies: ActionDependencies,
     ) -> None:
         self.action = action
         self.context = context
         self.settings = settings
-        self.plugin = plugin
+        self._stream_dock = dependencies.stream_dock
 
     def _send(self, message: dict[str, Any]) -> None:
-        self.plugin.ws.send(json.dumps(message, ensure_ascii=False))
+        self._stream_dock.send(message)
 
     def send_to_property_inspector(self, payload: Any) -> None:
         self._send(

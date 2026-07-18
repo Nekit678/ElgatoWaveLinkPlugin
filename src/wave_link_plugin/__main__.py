@@ -6,6 +6,8 @@ import logging
 
 from wave_link_plugin.logging_config import configure_logging
 from wave_link_plugin.plugin import Plugin
+from wave_link_plugin.stream_dock import WebSocketStreamDockConnection
+from wave_link_plugin.wave_link import WaveLinkService
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,10 +34,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     plugin = Plugin(
-        port=args.port,
         plugin_uuid=args.plugin_uuid,
         register_event=args.register_event,
         info=info,
+        stream_dock=WebSocketStreamDockConnection(args.port),
+        wave_link=WaveLinkService(),
     )
 
     try:

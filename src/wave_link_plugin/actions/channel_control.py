@@ -6,7 +6,7 @@ from typing import Any
 
 from ..action import Action
 from ..action_registry import register_action
-from ..wave_link import ChannelState
+from ..contracts import ActionDependencies, ChannelState
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +15,18 @@ logger = logging.getLogger(__name__)
 class ChannelControlAction(Action):
     """Toggle and display the global mute state of one Wave Link channel."""
 
+    def __init__(
+        self,
+        action: str,
+        context: str,
+        settings: dict[str, Any],
+        dependencies: ActionDependencies,
+    ) -> None:
+        super().__init__(action, context, settings, dependencies)
+        self._wave_link_service = dependencies.wave_link
+
     def on_will_appear(self, _payload: dict[str, Any]) -> None:
-        self._wave_link = self.plugin.wave_link
+        self._wave_link = self._wave_link_service
         self._wave_link.add_channel_listener(self._on_channels_changed)
         self._apply_channels(self._wave_link.channels)
         self._watch(self._wave_link.refresh_channels(), "refresh Wave Link channels")

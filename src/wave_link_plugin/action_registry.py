@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .action import Action
+from .contracts import ActionDependencies
 
 ActionType = type[Action]
 
@@ -26,12 +27,12 @@ def create_action(
     action_uuid: str,
     context: str,
     settings: dict[str, Any],
-    plugin: Any,
+    dependencies: ActionDependencies,
 ) -> Action | None:
     action_type = _ACTION_TYPES.get(action_uuid)
     if action_type is None:
         return None
-    return action_type(action_uuid, context, settings, plugin)
+    return action_type(action_uuid, context, settings, dependencies)
 
 
 def registered_action_uuids() -> frozenset[str]:

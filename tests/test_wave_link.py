@@ -6,7 +6,8 @@ from typing import Any
 
 from wavelink_adapter import Channel, ConnectionState
 
-from wave_link_plugin.wave_link import ChannelState, WaveLinkService
+from wave_link_plugin.contracts import ChannelState
+from wave_link_plugin.wave_link import WaveLinkService
 
 
 class FakeWaveLinkClient:

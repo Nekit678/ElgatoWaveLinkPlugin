@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
-
-import websocket
 
 from . import actions as _actions  # noqa: F401
 from .action import Action
 from .action_registry import create_action
-from .wave_link import WaveLinkService
+from .contracts import ActionDependencies, StreamDockConnection, WaveLinkPort
 
 logger = logging.getLogger(__name__)
 
@@ -34,35 +31,32 @@ _GLOBAL_EVENTS = {
 
 
 class Plugin:
-    """Owns the Stream Dock WebSocket and dispatches events to actions."""
+    """Coordinate plugin lifecycle and dispatch Stream Dock events to actions."""
 
     def __init__(
         self,
-        port: int,
         plugin_uuid: str,
         register_event: str,
         info: dict[str, Any],
-        wave_link: WaveLinkService | None = None,
+        *,
+        stream_dock: StreamDockConnection,
+        wave_link: WaveLinkPort,
     ) -> None:
         self.actions: dict[str, Action] = {}
         self.global_settings: dict[str, Any] = {}
         self.plugin_uuid = plugin_uuid
         self.register_event = register_event
         self.info = info
-        self.wave_link = wave_link or WaveLinkService()
+        self.stream_dock = stream_dock
+        self.wave_link = wave_link
+        self._action_dependencies = ActionDependencies(stream_dock, wave_link)
         self._stopped = False
-        self.ws = websocket.WebSocketApp(
-            f"ws://127.0.0.1:{port}",
-            on_open=self._on_open,
-            on_message=self._on_message,
-            on_error=self._on_error,
-            on_close=self._on_close,
-        )
+        self.stream_dock.set_listener(self)
 
     def run(self) -> None:
         logger.info("Starting Wave Link plugin")
         self.wave_link.start()
-        self.ws.run_forever()
+        self.stream_dock.run_forever()
 
     def stop(self) -> None:
         if self._stopped:
@@ -75,40 +69,14 @@ class Plugin:
                 callback()
         self.actions.clear()
         self.wave_link.stop()
-        self.ws.close()
+        self.stream_dock.close()
         logger.info("Wave Link plugin stopped")
 
-    def _on_open(self, ws: websocket.WebSocketApp) -> None:
-        logger.info("Connected to Stream Dock")
-        ws.send(
-            json.dumps(
-                {"event": self.register_event, "uuid": self.plugin_uuid},
-                ensure_ascii=False,
-            )
-        )
+    def on_stream_dock_connected(self) -> None:
+        self.stream_dock.send({"event": self.register_event, "uuid": self.plugin_uuid})
         self.get_global_settings()
 
-    def _on_error(self, _ws: websocket.WebSocketApp, error: Any) -> None:
-        logger.error("Stream Dock WebSocket error: %s", error)
-
-    def _on_close(
-        self,
-        _ws: websocket.WebSocketApp,
-        status_code: int | None,
-        message: str | None,
-    ) -> None:
-        logger.info("Stream Dock connection closed: %s %s", status_code, message or "")
-
-    def _on_message(self, _ws: websocket.WebSocketApp, message: str) -> None:
-        try:
-            data = json.loads(message)
-        except json.JSONDecodeError:
-            logger.warning("Ignoring invalid JSON from Stream Dock")
-            return
-        if not isinstance(data, dict):
-            logger.warning("Ignoring a Stream Dock message that is not a JSON object")
-            return
-
+    def on_stream_dock_event(self, data: dict[str, Any]) -> None:
         event = data.get("event")
         if not isinstance(event, str):
             logger.warning("Ignoring Stream Dock message without an event")
@@ -193,7 +161,7 @@ class Plugin:
             action_uuid,
             context,
             self._settings_from_payload(payload),
-            self,
+            self._action_dependencies,
         )
         if action is None:
             logger.error("Unknown action UUID: %s", action_uuid)
@@ -219,24 +187,18 @@ class Plugin:
 
     def set_global_settings(self, settings: dict[str, Any]) -> None:
         self.global_settings = settings
-        self.ws.send(
-            json.dumps(
-                {
-                    "event": "setGlobalSettings",
-                    "context": self.plugin_uuid,
-                    "payload": settings,
-                },
-                ensure_ascii=False,
-            )
+        self.stream_dock.send(
+            {
+                "event": "setGlobalSettings",
+                "context": self.plugin_uuid,
+                "payload": settings,
+            }
         )
 
     def get_global_settings(self) -> None:
-        self.ws.send(
-            json.dumps(
-                {
-                    "event": "getGlobalSettings",
-                    "context": self.plugin_uuid,
-                },
-                ensure_ascii=False,
-            )
+        self.stream_dock.send(
+            {
+                "event": "getGlobalSettings",
+                "context": self.plugin_uuid,
+            }
         )

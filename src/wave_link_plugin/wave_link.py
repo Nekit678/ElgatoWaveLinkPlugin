@@ -5,26 +5,15 @@ import logging
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
-from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from wavelink_adapter import Channel, ConnectionState, WaveLinkClient, WaveLinkEvent
 
+from .contracts import ChannelListener, ChannelState
+
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
-
-
-@dataclass(frozen=True, slots=True)
-class ChannelState:
-    """Channel data needed by Stream Dock actions."""
-
-    id: str
-    name: str
-    is_muted: bool
-
-
-ChannelListener = Callable[[tuple[ChannelState, ...]], None]
 
 
 class WaveLinkService:

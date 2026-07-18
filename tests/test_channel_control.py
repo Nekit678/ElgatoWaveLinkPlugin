@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import json
 import unittest
 from concurrent.futures import Future
 from typing import Any
 
 from wave_link_plugin.actions.channel_control import ChannelControlAction
-from wave_link_plugin.wave_link import ChannelState
+from wave_link_plugin.contracts import ActionDependencies, ChannelState
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 
@@ -20,12 +19,12 @@ def completed_future(result: Any = None, error: Exception | None = None) -> Futu
     return future
 
 
-class FakeWebSocket:
+class FakeStreamDockSender:
     def __init__(self) -> None:
         self.messages: list[dict[str, Any]] = []
 
-    def send(self, message: str) -> None:
-        self.messages.append(json.loads(message))
+    def send(self, message: dict[str, Any]) -> None:
+        self.messages.append(message)
 
 
 class FakeWaveLinkService:
@@ -34,6 +33,12 @@ class FakeWaveLinkService:
         self.listeners: set[Any] = set()
         self.toggled_channel_ids: list[str] = []
         self.toggle_error: Exception | None = None
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
 
     def add_channel_listener(self, listener: Any) -> None:
         self.listeners.add(listener)
@@ -57,12 +62,6 @@ class FakeWaveLinkService:
             listener(channels)
 
 
-class FakePlugin:
-    def __init__(self, wave_link: FakeWaveLinkService) -> None:
-        self.ws = FakeWebSocket()
-        self.wave_link = wave_link
-
-
 class ChannelControlActionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.channels = (
@@ -70,18 +69,22 @@ class ChannelControlActionTests(unittest.TestCase):
             ChannelState("music", "Music", True),
         )
         self.wave_link = FakeWaveLinkService(self.channels)
-        self.plugin = FakePlugin(self.wave_link)
+        self.stream_dock = FakeStreamDockSender()
+        self.dependencies = ActionDependencies(
+            stream_dock=self.stream_dock,
+            wave_link=self.wave_link,
+        )
 
     def create_action(self, settings: dict[str, Any] | None = None) -> ChannelControlAction:
         return ChannelControlAction(
             ACTION_UUID,
             "context",
             settings or {},
-            self.plugin,  # type: ignore[arg-type]
+            self.dependencies,
         )
 
     def messages(self, event: str) -> list[dict[str, Any]]:
-        return [message for message in self.plugin.ws.messages if message["event"] == event]
+        return [message for message in self.stream_dock.messages if message["event"] == event]
 
     def test_appearance_selects_first_channel_and_displays_its_state(self) -> None:
         action = self.create_action()

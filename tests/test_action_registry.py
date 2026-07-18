@@ -1,34 +1,36 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
+from unittest.mock import Mock
 
 from wave_link_plugin import actions  # noqa: F401
 from wave_link_plugin.action_registry import create_action, registered_action_uuids
 from wave_link_plugin.actions.channel_control import ChannelControlAction
+from wave_link_plugin.contracts import ActionDependencies
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 
 
-class FakeWebSocket:
-    def send(self, _message: str) -> None:
+class FakeStreamDockSender:
+    def send(self, _message: dict[str, Any]) -> None:
         pass
 
 
-class FakePlugin:
-    ws = FakeWebSocket()
-
-
 class ActionRegistryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dependencies = ActionDependencies(FakeStreamDockSender(), Mock())
+
     def test_manifest_action_is_registered(self) -> None:
         self.assertIn(ACTION_UUID, registered_action_uuids())
 
-        action = create_action(ACTION_UUID, "context", {}, FakePlugin())
+        action = create_action(ACTION_UUID, "context", {}, self.dependencies)
 
         self.assertIsInstance(action, ChannelControlAction)
         self.assertEqual(action.context, "context")
 
     def test_unknown_action_is_not_created(self) -> None:
-        self.assertIsNone(create_action("com.example.unknown", "context", {}, FakePlugin()))
+        self.assertIsNone(create_action("com.example.unknown", "context", {}, self.dependencies))
 
 
 if __name__ == "__main__":

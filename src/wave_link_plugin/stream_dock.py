@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+import websocket
+
+from .contracts import StreamDockListener
+
+logger = logging.getLogger(__name__)
+
+
+class WebSocketStreamDockConnection:
+    """Translate between Stream Dock WebSocket frames and plugin messages."""
+
+    def __init__(self, port: int) -> None:
+        self._listener: StreamDockListener | None = None
+        self._ws = websocket.WebSocketApp(
+            f"ws://127.0.0.1:{port}",
+            on_open=self._on_open,
+            on_message=self._on_message,
+            on_error=self._on_error,
+            on_close=self._on_close,
+        )
+
+    def set_listener(self, listener: StreamDockListener) -> None:
+        self._listener = listener
+
+    def run_forever(self) -> None:
+        self._ws.run_forever()
+
+    def close(self) -> None:
+        self._ws.close()
+
+    def send(self, message: dict[str, Any]) -> None:
+        self._ws.send(json.dumps(message, ensure_ascii=False))
+
+    def _on_open(self, _ws: websocket.WebSocketApp) -> None:
+        logger.info("Connected to Stream Dock")
+        listener = self._listener
+        if listener is not None:
+            listener.on_stream_dock_connected()
+
+    def _on_message(self, _ws: websocket.WebSocketApp, message: str) -> None:
+        try:
+            data = json.loads(message)
+        except json.JSONDecodeError:
+            logger.warning("Ignoring invalid JSON from Stream Dock")
+            return
+        if not isinstance(data, dict):
+            logger.warning("Ignoring a Stream Dock message that is not a JSON object")
+            return
+
+        listener = self._listener
+        if listener is not None:
+            listener.on_stream_dock_event(data)
+
+    def _on_error(self, _ws: websocket.WebSocketApp, error: Any) -> None:
+        logger.error("Stream Dock WebSocket error: %s", error)
+
+    def _on_close(
+        self,
+        _ws: websocket.WebSocketApp,
+        status_code: int | None,
+        message: str | None,
+    ) -> None:
+        logger.info("Stream Dock connection closed: %s %s", status_code, message or "")
