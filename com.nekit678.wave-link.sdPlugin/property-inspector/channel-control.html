@@ -119,7 +119,7 @@
         <option>Waiting for Wave Link…</option>
       </select>
     </div>
-    <div class="field">
+    <div id="type-field" class="field">
       <span class="field-name">Type:</span>
       <div class="segmented-control" role="radiogroup" aria-label="Control type">
         <input id="type-mute" type="radio" name="type" value="mute" checked>
@@ -149,17 +149,14 @@
     <div id="adjust-field" class="field" hidden>
       <label for="adjust">Adjust:</label>
       <div class="range-control">
-        <span>-10%</span>
+        <span id="adjust-min">-10%</span>
         <input id="adjust" type="range" min="-10" max="10" step="1" value="1">
-        <span>10%</span>
+        <span id="adjust-max">10%</span>
       </div>
     </div>
     <div id="style-field" class="field" hidden>
       <label for="style">Style:</label>
-      <select id="style">
-        <option value="static">Static</option>
-        <option value="dynamic">Dynamic</option>
-      </select>
+      <select id="style"></select>
     </div>
     <div id="status">Start Wave Link to load channels.</div>
     <script src="mirabox-sdk.js"></script>

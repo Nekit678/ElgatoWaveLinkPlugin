@@ -21,6 +21,9 @@ class ChannelControlType(StrEnum):
 class ChannelControlStyle(StrEnum):
     STATIC = "static"
     DYNAMIC = "dynamic"
+    LEVEL_METER_AND_VOLUME_SLIDER = "level-meter-and-volume-slider"
+    LEVEL_METER = "level-meter"
+    VOLUME_SLIDER = "volume-slider"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,7 +116,7 @@ def _style(value: JsonObject) -> ChannelControlStyle:
         return ChannelControlStyle(raw_style)
     except ValueError as exc:
         raise JsonCodecDecodeError(
-            "expected 'static' or 'dynamic'",
+            "expected a supported button or encoder style",
             path=("style",),
         ) from exc
 

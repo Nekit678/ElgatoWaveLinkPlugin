@@ -4,6 +4,7 @@
   const client = window.MiraBoxPropertyInspector;
   const channelSelect = document.getElementById("channel");
   const mixSelect = document.getElementById("mix");
+  const typeField = document.getElementById("type-field");
   const typeInputs = [...document.querySelectorAll('input[name="type"]')];
   const setField = document.getElementById("set-field");
   const setLevel = document.getElementById("set-level");
@@ -13,11 +14,24 @@
   const fadingValue = document.getElementById("fading-value");
   const adjustField = document.getElementById("adjust-field");
   const adjust = document.getElementById("adjust");
+  const adjustMin = document.getElementById("adjust-min");
+  const adjustMax = document.getElementById("adjust-max");
   const styleField = document.getElementById("style-field");
   const style = document.getElementById("style");
   const status = document.getElementById("status");
   let settings = {};
   let availableChannels = [];
+  let isEncoder = false;
+
+  const buttonStyles = [
+    ["static", "Static"],
+    ["dynamic", "Dynamic"],
+  ];
+  const encoderStyles = [
+    ["level-meter-and-volume-slider", "Level meter + Volume slider"],
+    ["level-meter", "Level meter"],
+    ["volume-slider", "Volume slider"],
+  ];
 
   function numberSetting(value, fallback, minimum, maximum) {
     return typeof value === "number" && Number.isFinite(value)
@@ -35,6 +49,21 @@
     fadingValue.value = seconds === 0 ? "Off" : `${seconds}s`;
   }
 
+  function renderStyleOptions(selectedStyle) {
+    const styles = isEncoder ? encoderStyles : buttonStyles;
+    style.replaceChildren();
+    for (const [value, label] of styles) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      style.append(option);
+    }
+    const fallback = styles[0][0];
+    style.value = styles.some(([value]) => value === selectedStyle)
+      ? selectedStyle
+      : fallback;
+  }
+
   function renderSettings() {
     const type = ["mute", "set", "adjust"].includes(settings.type)
       ? settings.type
@@ -44,14 +73,26 @@
     }
     setLevel.value = String(Math.round(numberSetting(settings.set, 1, 0, 1) * 100));
     fading.value = String(numberSetting(settings.fading, 0, 0, 5));
-    adjust.value = String(Math.round(numberSetting(settings.adjust, 0.01, -0.1, 0.1) * 100));
-    style.value = ["static", "dynamic"].includes(settings.style)
-      ? settings.style
-      : "static";
-    setField.hidden = type !== "set";
-    fadingField.hidden = type !== "set";
-    adjustField.hidden = type !== "adjust";
-    styleField.hidden = type !== "adjust";
+    if (isEncoder) {
+      const encoderAdjustment = Math.abs(numberSetting(settings.adjust, 0.01, -0.1, 0.1));
+      adjust.min = "1";
+      adjust.max = "5";
+      adjust.value = String(Math.round(Math.max(0.01, Math.min(0.05, encoderAdjustment)) * 100));
+      adjustMin.textContent = "1%";
+      adjustMax.textContent = "5%";
+    } else {
+      adjust.min = "-10";
+      adjust.max = "10";
+      adjust.value = String(Math.round(numberSetting(settings.adjust, 0.01, -0.1, 0.1) * 100));
+      adjustMin.textContent = "-10%";
+      adjustMax.textContent = "10%";
+    }
+    renderStyleOptions(settings.style);
+    typeField.hidden = isEncoder;
+    setField.hidden = isEncoder || type !== "set";
+    fadingField.hidden = isEncoder || type !== "set";
+    adjustField.hidden = !isEncoder && type !== "adjust";
+    styleField.hidden = !isEncoder && type !== "adjust";
     updateRangeLabels();
     updateStatus();
   }
@@ -75,6 +116,10 @@
     }
     if (mixSelect.disabled) {
       status.textContent = "This channel is not available in any mix.";
+      return;
+    }
+    if (isEncoder) {
+      status.textContent = "Turn to adjust volume; press the dial or screen to mute or unmute.";
       return;
     }
     if (selectedType() === "set") {
@@ -179,6 +224,8 @@
 
   client.on("connected", () => {
     settings = client.settings;
+    const controller = client.actionInfo.payload?.controller;
+    isEncoder = controller === "Knob" || controller === "Encoder";
     renderSettings();
     client.sendToPlugin({ event: "getChannels" });
   });

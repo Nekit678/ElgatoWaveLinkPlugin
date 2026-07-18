@@ -17,12 +17,14 @@ from wave_link_plugin.mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
+    DialRotateEvent,
     DidReceiveSettingsEvent,
     JsonCodecDecodeError,
     JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     StreamDockCommand,
+    TouchTapEvent,
     WillAppearEvent,
     WillDisappearEvent,
 )
@@ -56,6 +58,7 @@ class FakeWaveLinkService:
     def __init__(self, channels: tuple[ChannelState, ...]) -> None:
         self.channels = channels
         self.listeners: set[Any] = set()
+        self.meter_listeners: set[Any] = set()
         self.toggled_channels: list[str] = []
         self.toggled_pairs: list[tuple[str, str]] = []
         self.set_channels: list[tuple[str, float, float]] = []
@@ -75,6 +78,12 @@ class FakeWaveLinkService:
 
     def remove_channel_listener(self, listener: Any) -> None:
         self.listeners.discard(listener)
+
+    def add_channel_meter_listener(self, listener: Any) -> None:
+        self.meter_listeners.add(listener)
+
+    def remove_channel_meter_listener(self, listener: Any) -> None:
+        self.meter_listeners.discard(listener)
 
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         return completed_future(self.channels)
@@ -152,6 +161,10 @@ class FakeWaveLinkService:
         self.channels = channels
         for listener in tuple(self.listeners):
             listener(channels)
+
+    def publish_meter(self, channel_id: str, level: float) -> None:
+        for listener in tuple(self.meter_listeners):
+            listener(channel_id, level)
 
 
 class ChannelControlSettingsCodecTests(unittest.TestCase):
@@ -299,6 +312,31 @@ class ChannelControlActionTests(unittest.TestCase):
             device="device-uuid",
             settings={},
             coordinates=Coordinates(0, 0),
+            controller=Controller.KNOB,
+        )
+
+    @staticmethod
+    def dial_rotate_event(ticks: int) -> DialRotateEvent:
+        return DialRotateEvent(
+            action=ACTION_UUID,
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            ticks=ticks,
+            pressed=False,
+            controller=Controller.KNOB,
+        )
+
+    @staticmethod
+    def touch_tap_event() -> TouchTapEvent:
+        return TouchTapEvent(
+            action=ACTION_UUID,
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            is_in_multi_action=False,
             controller=Controller.KNOB,
         )
 
@@ -516,6 +554,34 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertEqual(self.wave_link.toggled_pairs, [("microphone", "monitor")])
         self.assertEqual(self.wave_link.set_pairs, [])
 
+    def test_encoder_press_touch_and_rotation_control_selected_mix(self) -> None:
+        action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "adjust": 0.02,
+            }
+        )
+        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+
+        action.on_dial_down(self.dial_down_event())
+        action.on_touch_tap(self.touch_tap_event())
+        action.on_dial_rotate(self.dial_rotate_event(2))
+        action.on_dial_rotate(self.dial_rotate_event(-1))
+        action.on_dial_rotate(self.dial_rotate_event(0))
+
+        self.assertEqual(
+            self.wave_link.toggled_pairs,
+            [("microphone", "monitor"), ("microphone", "monitor")],
+        )
+        self.assertEqual(
+            self.wave_link.adjusted_pairs,
+            [
+                ("microphone", "monitor", 0.04),
+                ("microphone", "monitor", -0.02),
+            ],
+        )
+
     def test_channel_event_updates_pair_mute_and_level(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
         action.on_will_appear(self.will_appear_event())
@@ -630,12 +696,50 @@ class ChannelControlActionTests(unittest.TestCase):
         )
         self.assertEqual(payload["selectedMixId"], "monitor")
 
-    def test_knob_does_not_receive_keypad_image(self) -> None:
+    def test_knob_receives_level_meter_and_volume_feedback(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
 
         action.on_will_appear(self.will_appear_event(Controller.KNOB))
 
-        self.assertEqual(self.messages("setImage"), [])
+        rendered_image = self.rendered_image()
+        self.assertIn('width="200" height="100"', rendered_image)
+        self.assertIn('data-level-meter="true"', rendered_image)
+        self.assertIn('data-volume-slider="true"', rendered_image)
+        self.assertIn('stroke-dasharray="75 100"', rendered_image)
+        self.assertIn(
+            action._on_channel_meter_changed,
+            self.wave_link.meter_listeners,
+        )
+
+        self.wave_link.publish_meter("microphone", 0.64)
+
+        self.assertIn('stroke-dasharray="64 100"', self.rendered_image())
+
+    def test_encoder_style_can_show_only_one_scale(self) -> None:
+        meter_action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "style": "level-meter",
+            }
+        )
+        meter_action.on_will_appear(self.will_appear_event(Controller.KNOB))
+        meter_image = self.rendered_image()
+        self.assertIn('data-level-meter="true"', meter_image)
+        self.assertNotIn('data-volume-slider="true"', meter_image)
+
+        self.stream_dock.messages.clear()
+        volume_action = self.create_action(
+            {
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "style": "volume-slider",
+            }
+        )
+        volume_action.on_will_appear(self.will_appear_event(Controller.KNOB))
+        volume_image = self.rendered_image()
+        self.assertNotIn('data-level-meter="true"', volume_image)
+        self.assertIn('data-volume-slider="true"', volume_image)
 
     def test_secondary_screen_does_not_receive_keypad_image(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
@@ -661,6 +765,27 @@ class ChannelControlActionTests(unittest.TestCase):
         )
 
         self.assertNotIn(action._on_channels_changed, self.wave_link.listeners)
+
+    def test_encoder_disappearance_unsubscribes_from_meter_events(self) -> None:
+        action = self.create_action()
+        action.on_will_appear(self.will_appear_event(Controller.KNOB))
+
+        action.on_will_disappear(
+            WillDisappearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+                settings={},
+                coordinates=Coordinates(0, 0),
+                controller=Controller.KNOB,
+                is_in_multi_action=False,
+            )
+        )
+
+        self.assertNotIn(
+            action._on_channel_meter_changed,
+            self.wave_link.meter_listeners,
+        )
 
 
 if __name__ == "__main__":

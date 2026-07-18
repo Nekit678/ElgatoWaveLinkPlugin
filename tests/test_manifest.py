@@ -56,11 +56,16 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('id="set-level"', html)
         self.assertIn('id="fading"', html)
         self.assertIn('id="style"', html)
+        self.assertIn('id="type-field"', html)
         self.assertIn('mixSelect.addEventListener("change"', javascript)
         self.assertIn("settings.mixId", javascript)
         self.assertIn("settings.type", javascript)
         self.assertIn("settings.set", javascript)
         self.assertIn("settings.adjust", javascript)
+        self.assertIn('controller === "Knob"', javascript)
+        self.assertIn('"level-meter-and-volume-slider"', javascript)
+        self.assertIn('"level-meter"', javascript)
+        self.assertIn('"volume-slider"', javascript)
 
     def test_property_inspector_uses_shared_mirabox_client(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"

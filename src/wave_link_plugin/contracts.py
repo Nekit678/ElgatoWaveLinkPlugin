@@ -34,6 +34,7 @@ class ChannelState:
 
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
+ChannelMeterListener = Callable[[str, float], None]
 
 
 class WaveLinkPort(Protocol):
@@ -54,6 +55,12 @@ class WaveLinkPort(Protocol):
 
     @abstractmethod
     def remove_channel_listener(self, listener: ChannelListener) -> None: ...
+
+    @abstractmethod
+    def add_channel_meter_listener(self, listener: ChannelMeterListener) -> None: ...
+
+    @abstractmethod
+    def remove_channel_meter_listener(self, listener: ChannelMeterListener) -> None: ...
 
     @abstractmethod
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]: ...
