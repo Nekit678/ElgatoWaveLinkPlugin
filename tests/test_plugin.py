@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from wave_link_plugin.__main__ import main
+from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.contracts import StreamDockListener
 from wave_link_plugin.plugin import Plugin
 
@@ -79,15 +80,38 @@ class PluginActionLifecycleTests(unittest.TestCase):
 
 
 class PluginCompositionTests(unittest.TestCase):
-    @patch("wave_link_plugin.__main__.configure_logging")
-    @patch("wave_link_plugin.__main__.WaveLinkService")
-    @patch("wave_link_plugin.__main__.WebSocketStreamDockConnection")
-    @patch("wave_link_plugin.__main__.Plugin")
-    def test_main_composes_concrete_adapters(
+    @patch("wave_link_plugin.bootstrap.WaveLinkService")
+    @patch("wave_link_plugin.bootstrap.WebSocketStreamDockConnection")
+    @patch("wave_link_plugin.bootstrap.Plugin")
+    def test_bootstrap_composes_concrete_adapters(
         self,
         plugin_factory: Mock,
         stream_dock_factory: Mock,
         wave_link_factory: Mock,
+    ) -> None:
+        plugin = build_application(
+            port=12345,
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info={"application": {}},
+        )
+
+        stream_dock_factory.assert_called_once_with(12345)
+        wave_link_factory.assert_called_once_with()
+        plugin_factory.assert_called_once_with(
+            plugin_uuid="plugin-uuid",
+            register_event="registerPlugin",
+            info={"application": {}},
+            stream_dock=stream_dock_factory.return_value,
+            wave_link=wave_link_factory.return_value,
+        )
+        self.assertIs(plugin, plugin_factory.return_value)
+
+    @patch("wave_link_plugin.__main__.configure_logging")
+    @patch("wave_link_plugin.__main__.build_application")
+    def test_main_runs_bootstrapped_application(
+        self,
+        build_application_mock: Mock,
         _configure_logging: Mock,
     ) -> None:
         result = main(
@@ -104,17 +128,14 @@ class PluginCompositionTests(unittest.TestCase):
         )
 
         self.assertEqual(result, 0)
-        stream_dock_factory.assert_called_once_with(12345)
-        wave_link_factory.assert_called_once_with()
-        plugin_factory.assert_called_once_with(
+        build_application_mock.assert_called_once_with(
+            port=12345,
             plugin_uuid="plugin-uuid",
             register_event="registerPlugin",
             info={"application": {}},
-            stream_dock=stream_dock_factory.return_value,
-            wave_link=wave_link_factory.return_value,
         )
-        plugin_factory.return_value.run.assert_called_once_with()
-        plugin_factory.return_value.stop.assert_called_once_with()
+        build_application_mock.return_value.run.assert_called_once_with()
+        build_application_mock.return_value.stop.assert_called_once_with()
 
 
 if __name__ == "__main__":
