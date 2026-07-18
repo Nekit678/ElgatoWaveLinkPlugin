@@ -42,7 +42,9 @@ class StreamDockConnection(StreamDockSender, Protocol):
 class StreamDockActionDependencies(Protocol):
     """Minimum dependency container required by :class:`Action`."""
 
-    stream_dock: StreamDockSender
+    @property
+    @abstractmethod
+    def stream_dock(self) -> StreamDockSender: ...
 
 
 class LifecycleService(Protocol):

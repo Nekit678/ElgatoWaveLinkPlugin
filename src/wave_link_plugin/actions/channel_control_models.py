@@ -168,7 +168,7 @@ class GetChannelsRequestCodec:
             raise JsonCodecDecodeError("expected 'getChannels'", path=("event",))
         return GetChannelsRequest()
 
-    def encode(self, _value: GetChannelsRequest) -> JsonObject:
+    def encode(self, value: GetChannelsRequest) -> JsonObject:
         return {"event": "getChannels"}
 
 
