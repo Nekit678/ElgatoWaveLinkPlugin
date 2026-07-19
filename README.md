@@ -162,8 +162,10 @@ Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
 
 ## Просмотр обмена в реальном времени
 
-Все входящие и исходящие JSON-сообщения между Stream Dock и плагином записываются
-в `logs/plugin.log`. При запуске из исходников следить за ними можно в PowerShell:
+Для входящих и исходящих сообщений между Stream Dock и плагином в
+`logs/plugin.log` записываются направление, тип события и context. Содержимое
+payload скрывается SDK и не попадает в журнал. При запуске из исходников следить
+за обменом можно в PowerShell:
 
 ```powershell
 Get-Content .\logs\plugin.log -Wait -Tail 50
