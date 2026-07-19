@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from concurrent.futures import Future
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from math import ceil, isfinite
 from typing import Any, TypeGuard, TypeVar
@@ -39,6 +40,7 @@ from .contracts import (
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_ControlTarget = tuple[str, ...]
 _FADE_INTERVAL_SECONDS = 0.1
 
 
@@ -73,7 +75,8 @@ class WaveLinkService(WaveLinkPort):
         self._thread: threading.Thread | None = None
         self._connection_task: asyncio.Task[None] | None = None
         self._operation_tasks: set[asyncio.Task[Any]] = set()
-        self._toggle_lock: asyncio.Lock | None = None
+        self._control_locks: dict[_ControlTarget, asyncio.Lock] | None = None
+        self._fade_tasks: dict[_ControlTarget, asyncio.Task[Any]] | None = None
         self._loop_ready = threading.Event()
         self._stop_requested = threading.Event()
         self._state_lock = threading.RLock()
@@ -151,6 +154,8 @@ class WaveLinkService(WaveLinkPort):
             self._thread = None
             self._loop = None
             self._client = None
+            self._control_locks = None
+            self._fade_tasks = None
         self._loop_ready.clear()
 
     def add_channel_listener(self, listener: ChannelListener) -> None:
@@ -381,7 +386,8 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._loop = loop
             self._client = client
-            self._toggle_lock = asyncio.Lock()
+            self._control_locks = {}
+            self._fade_tasks = {}
         self._connection_task = loop.create_task(
             self._connect_until_ready(),
             name="WaveLinkInitialConnection",
@@ -452,12 +458,41 @@ class WaveLinkService(WaveLinkPort):
         await self._sync_output_meter_subscriptions(client, outputs)
         return outputs
 
-    async def _toggle_mix_mute(self, mix_id: str) -> MixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
+    @asynccontextmanager
+    async def _control_operation(
+        self,
+        target: _ControlTarget,
+        *,
+        fade: bool = False,
+    ) -> AsyncIterator[None]:
+        control_locks = self._control_locks
+        fade_tasks = self._fade_tasks
+        if control_locks is None or fade_tasks is None:
             raise RuntimeError("Wave Link service is not initialized")
 
-        async with toggle_lock:
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("Wave Link control operation is not running in a task")
+
+        lock = control_locks.setdefault(target, asyncio.Lock())
+        previous_fade = fade_tasks.get(target)
+        # Register the replacement before waiting for the lock so the latest command wins.
+        if fade:
+            fade_tasks[target] = task
+        else:
+            fade_tasks.pop(target, None)
+        if previous_fade is not None and previous_fade is not task and not previous_fade.done():
+            previous_fade.cancel()
+
+        try:
+            async with lock:
+                yield
+        finally:
+            if fade_tasks.get(target) is task:
+                fade_tasks.pop(target, None)
+
+    async def _toggle_mix_mute(self, mix_id: str) -> MixState:
+        async with self._control_operation(("mix", mix_id)):
             client, current = await self._current_mix(mix_id)
             state = replace(current, is_muted=not current.is_muted)
             await client.set_mix_mute(mix_id, state.is_muted)
@@ -470,11 +505,7 @@ class WaveLinkService(WaveLinkPort):
         level: float,
         fade_seconds: float,
     ) -> MixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        async with self._control_operation(("mix", mix_id), fade=fade_seconds > 0.0):
             client, current = await self._current_mix(mix_id)
             if fade_seconds == 0.0 or current.level == level:
                 await client.set_mix_level(mix_id, level)
@@ -495,11 +526,7 @@ class WaveLinkService(WaveLinkPort):
             return state
 
     async def _adjust_mix_level(self, mix_id: str, adjustment: float) -> MixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        async with self._control_operation(("mix", mix_id)):
             client, current = await self._current_mix(mix_id)
             level = max(0.0, min(1.0, current.level + adjustment))
             await client.set_mix_level(mix_id, level)
@@ -520,11 +547,8 @@ class WaveLinkService(WaveLinkPort):
         device_id: str,
         output_id: str,
     ) -> OutputState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("output", device_id, output_id)
+        async with self._control_operation(target):
             client, current = await self._current_output(device_id, output_id)
             state = replace(current, is_muted=not current.is_muted)
             await client.set_output_mute(device_id, output_id, state.is_muted)
@@ -538,11 +562,8 @@ class WaveLinkService(WaveLinkPort):
         level: float,
         fade_seconds: float,
     ) -> OutputState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("output", device_id, output_id)
+        async with self._control_operation(target, fade=fade_seconds > 0.0):
             client, current = await self._current_output(device_id, output_id)
             if fade_seconds == 0.0 or current.level == level:
                 await client.set_output_level(device_id, output_id, level)
@@ -568,11 +589,8 @@ class WaveLinkService(WaveLinkPort):
         output_id: str,
         adjustment: float,
     ) -> OutputState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("output", device_id, output_id)
+        async with self._control_operation(target):
             client, current = await self._current_output(device_id, output_id)
             level = max(0.0, min(1.0, current.level + adjustment))
             await client.set_output_level(device_id, output_id, level)
@@ -601,11 +619,7 @@ class WaveLinkService(WaveLinkPort):
         return client, output
 
     async def _toggle_channel_mute(self, channel_id: str) -> ChannelState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        async with self._control_operation(("channel", channel_id)):
             client = await self._ensure_connected()
             mixes = await client.get_mixes()
             channels = await client.get_channels()
@@ -627,11 +641,7 @@ class WaveLinkService(WaveLinkPort):
         level: float,
         fade_seconds: float,
     ) -> ChannelState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        async with self._control_operation(("channel", channel_id), fade=fade_seconds > 0.0):
             client, current = await self._current_channel(channel_id)
             if fade_seconds == 0.0 or current.level == level:
                 await client.set_channel_level(channel_id, level)
@@ -656,11 +666,7 @@ class WaveLinkService(WaveLinkPort):
         channel_id: str,
         adjustment: float,
     ) -> ChannelState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        async with self._control_operation(("channel", channel_id)):
             client, current = await self._current_channel(channel_id)
             level = max(0.0, min(1.0, current.level + adjustment))
             await client.set_channel_level(channel_id, level)
@@ -686,11 +692,8 @@ class WaveLinkService(WaveLinkPort):
         channel_id: str,
         mix_id: str,
     ) -> ChannelMixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("channel_mix", channel_id, mix_id)
+        async with self._control_operation(target):
             client = await self._ensure_connected()
             mixes = await client.get_mixes()
             channels = await client.get_channels()
@@ -723,11 +726,8 @@ class WaveLinkService(WaveLinkPort):
         level: float,
         fade_seconds: float,
     ) -> ChannelMixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("channel_mix", channel_id, mix_id)
+        async with self._control_operation(target, fade=fade_seconds > 0.0):
             client, current = await self._current_channel_mix(channel_id, mix_id)
             if fade_seconds == 0.0 or current.level == level:
                 await client.set_channel_mix_level(channel_id, mix_id, level)
@@ -753,11 +753,8 @@ class WaveLinkService(WaveLinkPort):
         mix_id: str,
         adjustment: float,
     ) -> ChannelMixState:
-        toggle_lock = self._toggle_lock
-        if toggle_lock is None:
-            raise RuntimeError("Wave Link service is not initialized")
-
-        async with toggle_lock:
+        target = ("channel_mix", channel_id, mix_id)
+        async with self._control_operation(target):
             client, current = await self._current_channel_mix(channel_id, mix_id)
             level = max(0.0, min(1.0, current.level + adjustment))
             await client.set_channel_mix_level(channel_id, mix_id, level)

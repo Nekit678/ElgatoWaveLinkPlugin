@@ -222,7 +222,8 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             client_factory=lambda: self.client,  # type: ignore[arg-type]
         )
         self.service._client = self.client  # type: ignore[assignment]
-        self.service._toggle_lock = asyncio.Lock()
+        self.service._control_locks = {}
+        self.service._fade_tasks = {}
 
     async def test_toggle_uses_fresh_state_and_publishes_result(self) -> None:
         snapshots: list[tuple[ChannelState, ...]] = []
@@ -323,6 +324,64 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sleep.await_args_list, [call(0.1), call(0.1)])
         self.assertEqual(state.level, 0.5)
         self.assertEqual(snapshots[-1][0], state)
+
+    async def test_mix_fade_does_not_block_channel_mute(self) -> None:
+        fade_started = asyncio.Event()
+        finish_fade = asyncio.Event()
+
+        async def wait_during_fade(_interval: float) -> None:
+            fade_started.set()
+            await finish_fade.wait()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", side_effect=wait_during_fade):
+            fade_task = asyncio.create_task(
+                self.service._set_mix_level("monitor", 0.5, 0.2)
+            )
+            await fade_started.wait()
+            try:
+                state = await asyncio.wait_for(
+                    self.service._toggle_channel_mute("microphone"),
+                    timeout=1.0,
+                )
+            finally:
+                finish_fade.set()
+                await fade_task
+
+        self.assertTrue(state.is_muted)
+        self.assertEqual(self.client.mute_calls, [("microphone", True)])
+
+    async def test_new_mix_command_cancels_previous_fade(self) -> None:
+        fade_started = asyncio.Event()
+        finish_fade = asyncio.Event()
+
+        async def wait_during_fade(_interval: float) -> None:
+            fade_started.set()
+            await finish_fade.wait()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", side_effect=wait_during_fade):
+            fade_task = asyncio.create_task(
+                self.service._set_mix_level("monitor", 0.0, 1.0)
+            )
+            await fade_started.wait()
+            fade_was_cancelled = False
+            try:
+                state = await asyncio.wait_for(
+                    self.service._adjust_mix_level("monitor", 0.1),
+                    timeout=1.0,
+                )
+                fade_was_cancelled = fade_task.cancelled()
+            finally:
+                finish_fade.set()
+                if not fade_task.done():
+                    fade_task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await fade_task
+
+        self.assertTrue(fade_was_cancelled)
+        self.assertAlmostEqual(state.level, 0.8)
+        self.assertEqual(len(self.client.master_mix_level_calls), 1)
+        self.assertEqual(self.client.master_mix_level_calls[0][0], "monitor")
+        self.assertAlmostEqual(self.client.master_mix_level_calls[0][1], 0.8)
 
     async def test_adjust_mix_level_uses_fresh_state_and_clamps_result(self) -> None:
         self.client.mixes[0].level = 0.98
