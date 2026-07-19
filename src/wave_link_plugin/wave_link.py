@@ -44,6 +44,11 @@ _ControlTarget = tuple[str, ...]
 _FADE_INTERVAL_SECONDS = 0.1
 
 
+def _create_wave_link_client() -> WaveLinkClient:
+    # The service owns reconnects so every new session is followed by a full refresh.
+    return WaveLinkClient(auto_reconnect=False)
+
+
 def _is_list_of(value: object, item_type: type[_T]) -> TypeGuard[list[_T]]:
     return isinstance(value, list) and all(isinstance(item, item_type) for item in value)
 
@@ -65,7 +70,7 @@ class WaveLinkService(WaveLinkPort):
     def __init__(
         self,
         *,
-        client_factory: Callable[[], WaveLinkClient] = WaveLinkClient,
+        client_factory: Callable[[], WaveLinkClient] = _create_wave_link_client,
         retry_delay: float = 2.0,
     ) -> None:
         self._client_factory = client_factory
@@ -74,6 +79,8 @@ class WaveLinkService(WaveLinkPort):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._connection_task: asyncio.Task[None] | None = None
+        self._connection_lock: asyncio.Lock | None = None
+        self._connection_snapshot_ready = False
         self._operation_tasks: set[asyncio.Task[Any]] = set()
         self._control_locks: dict[_ControlTarget, asyncio.Lock] | None = None
         self._fade_tasks: dict[_ControlTarget, asyncio.Task[Any]] | None = None
@@ -154,6 +161,8 @@ class WaveLinkService(WaveLinkPort):
             self._thread = None
             self._loop = None
             self._client = None
+            self._connection_lock = None
+            self._connection_snapshot_ready = False
             self._control_locks = None
             self._fade_tasks = None
         self._loop_ready.clear()
@@ -386,11 +395,13 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._loop = loop
             self._client = client
+            self._connection_lock = asyncio.Lock()
+            self._connection_snapshot_ready = False
             self._control_locks = {}
             self._fade_tasks = {}
         self._connection_task = loop.create_task(
-            self._connect_until_ready(),
-            name="WaveLinkInitialConnection",
+            self._maintain_connection(),
+            name="WaveLinkConnection",
         )
         loop.call_soon(self._loop_ready.set)
 
@@ -405,24 +416,20 @@ class WaveLinkService(WaveLinkPort):
             loop.run_until_complete(loop.shutdown_asyncgens())
             loop.close()
 
-    async def _connect_until_ready(self) -> None:
+    async def _maintain_connection(self) -> None:
         while not self._stop_requested.is_set():
             try:
-                await self._ensure_connected()
-                await self._refresh_channels()
-                try:
-                    await self._refresh_outputs()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    logger.warning("Cannot refresh Wave Link outputs: %s", exc)
+                client = await self._ensure_connected()
                 logger.info("Connected to Elgato Wave Link")
-                return
+                while (
+                    not self._stop_requested.is_set() and client.state is ConnectionState.CONNECTED
+                ):
+                    await asyncio.sleep(self._retry_delay)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 logger.warning(
-                    "Cannot connect to Elgato Wave Link: %s; retrying in %.1fs",
+                    "Cannot connect to or refresh Elgato Wave Link: %s; retrying in %.1fs",
                     exc,
                     self._retry_delay,
                 )
@@ -432,12 +439,37 @@ class WaveLinkService(WaveLinkPort):
         client = self._client
         if client is None:
             raise RuntimeError("Wave Link client is not initialized")
-        if client.state is not ConnectionState.CONNECTED:
-            await client.connect()
+
+        connection_lock = self._connection_lock
+        if connection_lock is None:
+            connection_lock = asyncio.Lock()
+            self._connection_lock = connection_lock
+        async with connection_lock:
+            if client.state is not ConnectionState.CONNECTED:
+                self._connection_snapshot_ready = False
+                await client.connect()
+            if not self._connection_snapshot_ready:
+                await self._refresh_connection_snapshot(client)
+                self._connection_snapshot_ready = True
         return client
+
+    async def _refresh_connection_snapshot(self, client: WaveLinkClient) -> None:
+        await self._refresh_channels_from(client)
+        try:
+            await self._refresh_outputs_from(client)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Cannot refresh Wave Link outputs: %s", exc)
 
     async def _refresh_channels(self) -> tuple[ChannelState, ...]:
         client = await self._ensure_connected()
+        return await self._refresh_channels_from(client)
+
+    async def _refresh_channels_from(
+        self,
+        client: WaveLinkClient,
+    ) -> tuple[ChannelState, ...]:
         mixes = await client.get_mixes()
         channels = await client.get_channels()
         states = self._replace_snapshot(channels, mixes)
@@ -453,6 +485,12 @@ class WaveLinkService(WaveLinkPort):
 
     async def _refresh_outputs(self) -> tuple[OutputState, ...]:
         client = await self._ensure_connected()
+        return await self._refresh_outputs_from(client)
+
+    async def _refresh_outputs_from(
+        self,
+        client: WaveLinkClient,
+    ) -> tuple[OutputState, ...]:
         output_devices = await client.get_output_devices()
         outputs = self._replace_outputs(output_devices.output_devices)
         await self._sync_output_meter_subscriptions(client, outputs)
