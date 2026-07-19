@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 
 from mirabox_sdk import configure_logging as configure_sdk_logging
 
 _SDK_FILE_HANDLER_NAME = "wave_link_plugin.sdk_file"
+_SDK_PAYLOAD_ENVIRONMENT_VARIABLE = "WAVE_LINK_LOG_PROTOCOL_PAYLOAD"
 
 
 def _application_directory() -> Path:
@@ -41,9 +43,18 @@ def configure_logging() -> None:
     root_logger.addHandler(file_handler)
     root_logger.addHandler(stream_handler)
 
+    include_sdk_payload = os.environ.get(_SDK_PAYLOAD_ENVIRONMENT_VARIABLE) == "1"
+    sdk_level = logging.DEBUG if include_sdk_payload else logging.INFO
     previous_sdk_handlers = frozenset(sdk_logger.handlers)
-    sdk_logger = configure_sdk_logging(level=logging.INFO)
+    sdk_logger = configure_sdk_logging(
+        level=sdk_level,
+        include_payload=include_sdk_payload,
+    )
     for handler in frozenset(sdk_logger.handlers) - previous_sdk_handlers:
         handler.setFormatter(formatter)
     file_handler.set_name(_SDK_FILE_HANDLER_NAME)
     sdk_logger.addHandler(file_handler)
+    if include_sdk_payload:
+        logging.getLogger(__name__).warning(
+            "Full MiraBox protocol payload logging is enabled; logs may contain sensitive data"
+        )

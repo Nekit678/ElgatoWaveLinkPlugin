@@ -1,19 +1,39 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+_PAYLOAD_ENVIRONMENT_VARIABLE = "WAVE_LINK_LOG_PROTOCOL_PAYLOAD"
+_PAYLOAD_SECRET = "protocol-payload-secret"
+
 
 class LoggingConfigurationTests(unittest.TestCase):
-    def test_includes_sdk_diagnostics_without_duplicate_messages(self) -> None:
-        script = """
+    @staticmethod
+    def run_logging_process(temporary_directory: str, *, include_payload: bool):
+        environment = os.environ.copy()
+        if include_payload:
+            environment[_PAYLOAD_ENVIRONMENT_VARIABLE] = "1"
+        else:
+            environment.pop(_PAYLOAD_ENVIRONMENT_VARIABLE, None)
+        return subprocess.run(
+            [sys.executable, "-c", LoggingConfigurationTests.script, temporary_directory],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+
+    script = f"""
 import logging
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
+from mirabox_sdk import SetGlobalSettingsCommand, WebSocketStreamDockConnection
 from wave_link_plugin.logging_config import configure_logging
 
 application_directory = Path(sys.argv[1])
@@ -24,18 +44,17 @@ configure_logging()
 
 logging.getLogger("wave_link_plugin.test").info("application diagnostic")
 logging.getLogger("mirabox_sdk.connection").info("SDK diagnostic")
+with patch("mirabox_sdk.connection.websocket.WebSocketApp"):
+    connection = WebSocketStreamDockConnection(12345)
+    connection.send(SetGlobalSettingsCommand("plugin", {{"secret": "{_PAYLOAD_SECRET}"}}))
 for logger_name in ("", "mirabox_sdk"):
     for handler in logging.getLogger(logger_name).handlers:
         handler.flush()
 """
 
+    def test_includes_sdk_diagnostics_without_duplicate_messages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
-            result = subprocess.run(
-                [sys.executable, "-c", script, temporary_directory],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
+            result = self.run_logging_process(temporary_directory, include_payload=False)
             log_file = Path(temporary_directory) / "logs" / "plugin.log"
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -44,6 +63,19 @@ for logger_name in ("", "mirabox_sdk"):
             self.assertEqual(log.count("SDK diagnostic"), 1)
             self.assertEqual(result.stderr.count("application diagnostic"), 1)
             self.assertEqual(result.stderr.count("SDK diagnostic"), 1)
+            self.assertNotIn(_PAYLOAD_SECRET, log)
+            self.assertNotIn(_PAYLOAD_SECRET, result.stderr)
+
+    def test_can_explicitly_include_protocol_payloads(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            result = self.run_logging_process(temporary_directory, include_payload=True)
+            log_file = Path(temporary_directory) / "logs" / "plugin.log"
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = log_file.read_text(encoding="utf-8")
+            self.assertIn(_PAYLOAD_SECRET, log)
+            self.assertIn(_PAYLOAD_SECRET, result.stderr)
+            self.assertIn("logs may contain sensitive data", log)
 
 
 if __name__ == "__main__":
