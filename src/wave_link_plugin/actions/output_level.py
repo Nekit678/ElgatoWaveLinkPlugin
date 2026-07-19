@@ -123,22 +123,25 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
     def _resolve_selection(self, outputs: tuple[OutputState, ...]) -> OutputState | None:
         if not outputs:
             return None
-        output = next(
-            (
-                item
-                for item in outputs
-                if item.device_id == self.settings.device_id
-                and item.output_id == self.settings.output_id
-            ),
-            outputs[0],
+        if self.settings.device_id is not None or self.settings.output_id is not None:
+            return next(
+                (
+                    item
+                    for item in outputs
+                    if item.device_id == self.settings.device_id
+                    and item.output_id == self.settings.output_id
+                ),
+                None,
+            )
+
+        output = outputs[0]
+        self.set_settings(
+            replace(
+                self.settings,
+                device_id=output.device_id,
+                output_id=output.output_id,
+            )
         )
-        settings = replace(
-            self.settings,
-            device_id=output.device_id,
-            output_id=output.output_id,
-        )
-        if settings != self.settings:
-            self.set_settings(settings)
         return output
 
     def _is_operable(self, output: OutputState | None) -> bool:

@@ -281,6 +281,33 @@ class OutputLevelActionTests(unittest.TestCase):
         self.assertIn('data-output-icon="speaker"', rendered)
         self.assertIn(action._on_outputs_changed, self.wave_link.listeners)
 
+    def test_unavailable_saved_output_is_preserved_until_it_returns(self) -> None:
+        action = self.create_action(
+            {
+                "outputDeviceId": "dock",
+                "outputId": "line-out",
+                "other": "value",
+            }
+        )
+
+        action.on_will_appear(self.will_appear_event())
+
+        expected_settings = OutputLevelSettings(
+            device_id="dock",
+            output_id="line-out",
+            extra={"other": "value"},
+        )
+        self.assertEqual(action.settings, expected_settings)
+        self.assertIn('data-output-unavailable="true"', self.rendered_image())
+
+        restored = OutputState("dock", "line-out", "Dock Line Out", 0.35, False)
+        self.wave_link.publish((self.hdmi, restored))
+
+        self.assertEqual(action.settings, expected_settings)
+        rendered = self.rendered_image()
+        self.assertNotIn('data-output-unavailable="true"', rendered)
+        self.assertIn(">35%</text>", rendered)
+
     def test_key_modes_control_only_the_selected_output(self) -> None:
         mute = self.create_action({"outputDeviceId": "nvidia", "outputId": "hdmi", "type": "mute"})
         mute.on_will_appear(self.will_appear_event())

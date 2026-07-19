@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import unittest
 from concurrent.futures import Future
+from dataclasses import replace
 from typing import Any
 
 from mirabox_sdk import (
@@ -666,29 +667,55 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn("<path", rendered_image)
         self.assertIn(">100%</text>", rendered_image)
 
-    def test_missing_channel_falls_back_to_first_available_channel(self) -> None:
+    def test_unavailable_saved_channel_is_preserved_until_it_returns(self) -> None:
         action = self.create_action({"channelId": "removed", "mixId": "removed", "other": "value"})
 
         action.on_will_appear(self.will_appear_event())
 
-        self.assertEqual(
-            action.settings,
-            ChannelControlSettings(
-                channel_id="microphone",
-                mix_id="monitor",
-                extra={"other": "value"},
-            ),
+        expected_settings = ChannelControlSettings(
+            channel_id="removed",
+            mix_id="removed",
+            extra={"other": "value"},
         )
+        self.assertEqual(action.settings, expected_settings)
+        self.assertIn('data-channel-unavailable="true"', self.rendered_image())
 
-    def test_missing_mix_falls_back_to_first_mix_for_selected_channel(self) -> None:
+        restored_mix = ChannelMixState("removed", "Restored Mix", 0.35, False)
+        restored_channel = ChannelState(
+            "removed",
+            "Restored Channel",
+            False,
+            mixes=(restored_mix,),
+        )
+        self.wave_link.publish((*self.channels, restored_channel))
+
+        self.assertEqual(action.settings, expected_settings)
+        rendered_image = self.rendered_image()
+        self.assertNotIn('data-channel-unavailable="true"', rendered_image)
+        self.assertIn(">35%</text>", rendered_image)
+
+    def test_unavailable_saved_mix_is_preserved_until_it_returns(self) -> None:
         action = self.create_action({"channelId": "music", "mixId": "removed"})
 
         action.on_will_appear(self.will_appear_event())
 
-        self.assertEqual(
-            action.settings,
-            ChannelControlSettings(channel_id="music", mix_id="stream"),
+        expected_settings = ChannelControlSettings(channel_id="music", mix_id="removed")
+        self.assertEqual(action.settings, expected_settings)
+        self.assertIn('data-mix-unavailable="true"', self.rendered_image())
+
+        restored_channel = replace(
+            self.channels[1],
+            mixes=(
+                *self.channels[1].mixes,
+                ChannelMixState("removed", "Restored Mix", 0.35, False),
+            ),
         )
+        self.wave_link.publish((self.channels[0], restored_channel))
+
+        self.assertEqual(action.settings, expected_settings)
+        rendered_image = self.rendered_image()
+        self.assertNotIn('data-mix-unavailable="true"', rendered_image)
+        self.assertIn(">35%</text>", rendered_image)
 
     def test_toggle_failure_shows_alert(self) -> None:
         self.wave_link.toggle_error = ConnectionError("Wave Link is offline")

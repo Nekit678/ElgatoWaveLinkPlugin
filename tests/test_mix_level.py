@@ -268,6 +268,26 @@ class MixLevelActionTests(unittest.TestCase):
         self.assertIn("M16 4.66666", rendered)
         self.assertIn(action._on_mixes_changed, self.wave_link.listeners)
 
+    def test_unavailable_saved_mix_is_preserved_until_it_returns(self) -> None:
+        action = self.create_action({"mixId": "broadcast", "other": "value"})
+
+        action.on_will_appear(self.will_appear_event())
+
+        expected_settings = MixLevelSettings(
+            mix_id="broadcast",
+            extra={"other": "value"},
+        )
+        self.assertEqual(action.settings, expected_settings)
+        self.assertIn('data-mix-unavailable="true"', self.rendered_image())
+
+        restored = MixState("broadcast", "Broadcast Mix", 0.35, False)
+        self.wave_link.publish((self.monitor_mix, restored))
+
+        self.assertEqual(action.settings, expected_settings)
+        rendered = self.rendered_image()
+        self.assertNotIn('data-mix-unavailable="true"', rendered)
+        self.assertIn(">35%</text>", rendered)
+
     def test_key_modes_control_only_the_selected_mix(self) -> None:
         mute = self.create_action({"mixId": "monitor", "type": "mute"})
         mute.on_will_appear(self.will_appear_event())

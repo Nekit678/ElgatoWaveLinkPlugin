@@ -69,11 +69,13 @@ def _render_mix_key_image(
     is_muted: bool,
     control_type: MixLevelType,
 ) -> str:
+    unavailable = ' data-mix-unavailable="true"' if mix is None else ""
     return render_level_key_image(
         _mix_icon(mix, "#F4F5F6", 42, 24, 44),
         percentage_text,
         is_muted,
         control_type,
+        root_attributes=unavailable,
         use_xlink=True,
     )
 
@@ -88,7 +90,7 @@ def _render_mix_display_image(
     root_attributes: str = "",
     show_volume_marker: bool = False,
 ) -> str:
-    name = mix.name if mix is not None else "Wave Link"
+    name = mix.name if mix is not None else "Mix unavailable"
     title = name if len(name) <= 18 else f"{name[:17]}…"
     mute_slash = (
         '  <path d="M10 8L40 38" stroke="#D94B5F" stroke-width="3" stroke-linecap="round"/>\n'
@@ -103,7 +105,9 @@ def _render_mix_display_image(
         scale_kind,
         is_muted,
         mute_slash=mute_slash,
-        root_attributes=root_attributes,
+        root_attributes=(
+            root_attributes if mix is not None else f'{root_attributes} data-mix-unavailable="true"'
+        ),
         show_volume_marker=show_volume_marker,
         use_xlink=True,
     )
@@ -148,10 +152,11 @@ class MixLevelAction(LevelControlAction[MixLevelSettings, MixState, MixState | N
     def _resolve_selection(self, mixes: tuple[MixState, ...]) -> MixState | None:
         if not mixes:
             return None
-        mix = next((item for item in mixes if item.id == self.settings.mix_id), mixes[0])
-        settings = replace(self.settings, mix_id=mix.id)
-        if settings != self.settings:
-            self.set_settings(settings)
+        if self.settings.mix_id is not None:
+            return next((item for item in mixes if item.id == self.settings.mix_id), None)
+
+        mix = mixes[0]
+        self.set_settings(replace(self.settings, mix_id=mix.id))
         return mix
 
     def _is_operable(self, mix: MixState | None) -> bool:

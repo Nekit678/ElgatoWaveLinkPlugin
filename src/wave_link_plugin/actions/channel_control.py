@@ -56,6 +56,8 @@ def _render_channel_mix_image(
     is_muted: bool,
     percentage_text: str | None = None,
     control_type: ChannelControlType = ChannelControlType.MUTE,
+    *,
+    root_attributes: str = "",
 ) -> str:
     channel_image_uri = _image_data_uri(channel_image)
     if channel_image_uri is None:
@@ -102,6 +104,7 @@ def _render_channel_mix_image(
         percentage_x=106,
         percentage_anchor="end",
         unmuted_detail_color="#C7C9CC",
+        root_attributes=root_attributes,
     )
 
 
@@ -257,19 +260,29 @@ class ChannelControlAction(
     def _resolve_selection(self, channels: tuple[ChannelState, ...]) -> ChannelSelection:
         if not channels:
             return None, None
-        channel = next(
-            (item for item in channels if item.id == self.settings.channel_id),
-            channels[0],
-        )
+
+        if self.settings.channel_id is None:
+            channel = channels[0]
+        else:
+            channel = next(
+                (item for item in channels if item.id == self.settings.channel_id),
+                None,
+            )
+        if channel is None:
+            return None, None
+
         if self.settings.mix_id == ALL_MIX_ID:
             channel_mix = None
             selected_mix_id = ALL_MIX_ID
+        elif self.settings.mix_id is None:
+            channel_mix = channel.mixes[0] if channel.mixes else None
+            selected_mix_id = channel_mix.id if channel_mix is not None else None
         else:
             channel_mix = next(
                 (item for item in channel.mixes if item.id == self.settings.mix_id),
-                channel.mixes[0] if channel.mixes else None,
+                None,
             )
-            selected_mix_id = channel_mix.id if channel_mix is not None else None
+            selected_mix_id = self.settings.mix_id
 
         settings = replace(
             self.settings,
@@ -353,6 +366,7 @@ class ChannelControlAction(
             target.is_muted,
             self._configured_percentage_text(),
             self.settings.control_type,
+            root_attributes=self._unavailable_attributes(selection),
         )
 
     def _render_display_image(
@@ -367,7 +381,7 @@ class ChannelControlAction(
     ) -> str:
         channel, channel_mix = selection
         if channel is None:
-            name = "Wave Link"
+            name = "Channel unavailable"
             channel_image = None
             mix_image = None
             mix_image_name = None
@@ -381,7 +395,7 @@ class ChannelControlAction(
             mix_id = ALL_MIX_ID
             mix_name = "All"
         else:
-            name = channel.name
+            name = channel.name if channel_mix is not None else "Mix unavailable"
             channel_image = channel.image
             mix_image = channel_mix.image if channel_mix is not None else None
             mix_image_name = channel_mix.image_name if channel_mix is not None else None
@@ -398,9 +412,17 @@ class ChannelControlAction(
             scale_value,
             scale_kind,
             target.is_muted,
-            root_attributes=root_attributes,
+            root_attributes=f"{root_attributes}{self._unavailable_attributes(selection)}",
             show_volume_marker=show_volume_marker,
         )
+
+    def _unavailable_attributes(self, selection: ChannelSelection) -> str:
+        channel, channel_mix = selection
+        if channel is None:
+            return ' data-channel-unavailable="true"'
+        if channel_mix is None and self.settings.mix_id != ALL_MIX_ID:
+            return ' data-mix-unavailable="true"'
+        return ""
 
     def _configured_percentage_text(self) -> str | None:
         if self.settings.control_type is ChannelControlType.SET:
