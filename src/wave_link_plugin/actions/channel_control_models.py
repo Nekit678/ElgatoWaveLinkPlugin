@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
 
-from ..mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
+from mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
 
 ALL_MIX_ID = "all"
 

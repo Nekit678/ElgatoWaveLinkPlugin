@@ -12,8 +12,8 @@ authors = [
   { name = "Nekit678" },
 ]
 dependencies = [
+  "mirabox-stream-dock-sdk==0.1.0",
   "wavelink-adapter==0.1.1",
-  "websocket-client==1.8.0",
 ]
 
 [project.optional-dependencies]

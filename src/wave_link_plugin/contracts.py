@@ -6,7 +6,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Protocol
 
-from .mirabox_sdk import StreamDockSender
+from mirabox_sdk import StreamDockSender
 
 
 @dataclass(frozen=True, slots=True)

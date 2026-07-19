@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock
 
+from mirabox_sdk import StreamDockCommand
+
 from wave_link_plugin import actions  # noqa: F401
 from wave_link_plugin.action_registry import create_action, registered_action_uuids
 from wave_link_plugin.actions.channel_control import ChannelControlAction
@@ -12,7 +14,6 @@ from wave_link_plugin.actions.mix_level_models import MixLevelSettings
 from wave_link_plugin.actions.output_level import OutputLevelAction
 from wave_link_plugin.actions.output_level_models import OutputLevelSettings
 from wave_link_plugin.contracts import ActionDependencies
-from wave_link_plugin.mirabox_sdk import StreamDockCommand
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MIX_LEVEL_ACTION_UUID = "com.nekit678.wave-link.mix-level"

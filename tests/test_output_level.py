@@ -5,15 +5,7 @@ import unittest
 from concurrent.futures import Future
 from typing import Any
 
-from wave_link_plugin.actions.output_level import OutputLevelAction
-from wave_link_plugin.actions.output_level_models import (
-    OUTPUT_LEVEL_SETTINGS_CODEC,
-    OutputLevelSettings,
-    OutputLevelStyle,
-    OutputLevelType,
-)
-from wave_link_plugin.contracts import ActionDependencies, OutputState
-from wave_link_plugin.mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -26,6 +18,15 @@ from wave_link_plugin.mirabox_sdk import (
     TouchTapEvent,
     WillAppearEvent,
 )
+
+from wave_link_plugin.actions.output_level import OutputLevelAction
+from wave_link_plugin.actions.output_level_models import (
+    OUTPUT_LEVEL_SETTINGS_CODEC,
+    OutputLevelSettings,
+    OutputLevelStyle,
+    OutputLevelType,
+)
+from wave_link_plugin.contracts import ActionDependencies, OutputState
 
 ACTION_UUID = "com.nekit678.wave-link.output-level"
 

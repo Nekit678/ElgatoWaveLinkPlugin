@@ -13,10 +13,7 @@ from pathlib import Path
 from threading import Timer
 from typing import Any
 
-from ..action import Action
-from ..action_registry import register_action
-from ..contracts import ActionDependencies, ChannelMixState, ChannelState, WaveLinkPort
-from ..mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -29,6 +26,10 @@ from ..mirabox_sdk import (
     WillAppearEvent,
     WillDisappearEvent,
 )
+
+from ..action import Action
+from ..action_registry import register_action
+from ..contracts import ActionDependencies, ChannelMixState, ChannelState, WaveLinkPort
 from .channel_control_models import (
     ALL_MIX_ID,
     CHANNEL_CONTROL_SETTINGS_CODEC,

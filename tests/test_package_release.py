@@ -5,8 +5,13 @@ import tomllib
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.package_release import BUNDLE_NAME, create_release_package
+from scripts.package_release import (
+    BUNDLE_NAME,
+    PROPERTY_INSPECTOR_CLIENT_PATH,
+    create_release_package,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,6 +66,34 @@ class ReleasePackageTests(unittest.TestCase):
                     executable,
                     temporary_path / "release",
                     tag="v9.9.9",
+                )
+
+    def test_rejects_outdated_property_inspector_sdk_client(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            executable = temporary_path / "WaveLinkPlugin.exe"
+            executable.write_bytes(b"test executable")
+            client = ROOT / BUNDLE_NAME / PROPERTY_INSPECTOR_CLIENT_PATH
+            original_read_bytes = Path.read_bytes
+
+            def read_with_stale_client(path: Path) -> bytes:
+                if path == client:
+                    return b"stale client"
+                return original_read_bytes(path)
+
+            with (
+                patch.object(
+                    Path,
+                    "read_bytes",
+                    autospec=True,
+                    side_effect=read_with_stale_client,
+                ),
+                self.assertRaisesRegex(ValueError, "out of date"),
+            ):
+                create_release_package(
+                    ROOT,
+                    executable,
+                    temporary_path / "release",
                 )
 
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from mirabox_sdk import PluginLaunchArguments, StreamDockConnection, StreamDockPlugin
+
 from . import actions as _actions  # noqa: F401
 from .action_registry import ACTION_REGISTRY
 from .contracts import ActionDependencies, WaveLinkPort
-from .mirabox_sdk import PluginLaunchArguments, StreamDockConnection, StreamDockPlugin
 
 
 class Plugin(StreamDockPlugin[ActionDependencies]):

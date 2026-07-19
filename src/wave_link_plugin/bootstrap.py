@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .mirabox_sdk import PluginLaunchArguments, WebSocketStreamDockConnection
+from mirabox_sdk import PluginLaunchArguments, WebSocketStreamDockConnection
+
 from .plugin import Plugin
 from .wave_link import WaveLinkService
 

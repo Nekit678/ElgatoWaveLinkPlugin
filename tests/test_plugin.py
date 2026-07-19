@@ -3,10 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, call, patch
 
-from wave_link_plugin.__main__ import main
-from wave_link_plugin.action_registry import ACTION_REGISTRY
-from wave_link_plugin.bootstrap import build_application
-from wave_link_plugin.mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DidReceiveSettingsEvent,
@@ -25,6 +22,10 @@ from wave_link_plugin.mirabox_sdk import (
     TouchTapEvent,
     WillAppearEvent,
 )
+
+from wave_link_plugin.__main__ import main
+from wave_link_plugin.action_registry import ACTION_REGISTRY
+from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.plugin import Plugin
 
 

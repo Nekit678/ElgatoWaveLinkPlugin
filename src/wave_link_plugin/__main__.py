@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 from argparse import ArgumentParser
 
+from mirabox_sdk import build_plugin_argument_parser, run_plugin_cli
+
 from wave_link_plugin.bootstrap import build_application
 from wave_link_plugin.logging_config import configure_logging
-from wave_link_plugin.mirabox_sdk import build_plugin_argument_parser, run_plugin_cli
 
 
 def build_parser() -> ArgumentParser:

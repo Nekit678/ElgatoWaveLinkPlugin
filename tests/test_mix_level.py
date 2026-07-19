@@ -5,15 +5,7 @@ import unittest
 from concurrent.futures import Future
 from typing import Any
 
-from wave_link_plugin.actions.mix_level import MixLevelAction
-from wave_link_plugin.actions.mix_level_models import (
-    MIX_LEVEL_SETTINGS_CODEC,
-    MixLevelSettings,
-    MixLevelStyle,
-    MixLevelType,
-)
-from wave_link_plugin.contracts import ActionDependencies, MixState
-from wave_link_plugin.mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -26,6 +18,15 @@ from wave_link_plugin.mirabox_sdk import (
     TouchTapEvent,
     WillAppearEvent,
 )
+
+from wave_link_plugin.actions.mix_level import MixLevelAction
+from wave_link_plugin.actions.mix_level_models import (
+    MIX_LEVEL_SETTINGS_CODEC,
+    MixLevelSettings,
+    MixLevelStyle,
+    MixLevelType,
+)
+from wave_link_plugin.contracts import ActionDependencies, MixState
 
 ACTION_UUID = "com.nekit678.wave-link.mix-level"
 MONITOR_IMAGE = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="

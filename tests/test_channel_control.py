@@ -5,15 +5,7 @@ import unittest
 from concurrent.futures import Future
 from typing import Any
 
-from wave_link_plugin.actions.channel_control import ChannelControlAction
-from wave_link_plugin.actions.channel_control_models import (
-    CHANNEL_CONTROL_SETTINGS_CODEC,
-    ChannelControlSettings,
-    ChannelControlStyle,
-    ChannelControlType,
-)
-from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
-from wave_link_plugin.mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -30,6 +22,15 @@ from wave_link_plugin.mirabox_sdk import (
     WillAppearEvent,
     WillDisappearEvent,
 )
+
+from wave_link_plugin.actions.channel_control import ChannelControlAction
+from wave_link_plugin.actions.channel_control_models import (
+    CHANNEL_CONTROL_SETTINGS_CODEC,
+    ChannelControlSettings,
+    ChannelControlStyle,
+    ChannelControlType,
+)
+from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MICROPHONE_IMAGE = (
