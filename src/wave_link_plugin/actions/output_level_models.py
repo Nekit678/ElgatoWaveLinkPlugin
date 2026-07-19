@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass, field
 
 from mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
 
-from .channel_control_models import (
-    CHANNEL_CONTROL_SETTINGS_CODEC,
-    ChannelControlSettings,
-    ChannelControlStyle,
-    ChannelControlType,
+from .level_control_models import (
+    LevelControlStyle,
+    LevelControlType,
+    decode_controller_request,
+    decode_level_control_settings,
+    encode_controller_request,
+    encode_level_control_settings,
+    optional_string,
+    required_string,
 )
 
-OutputLevelStyle = ChannelControlStyle
-OutputLevelType = ChannelControlType
+OutputLevelStyle = LevelControlStyle
+OutputLevelType = LevelControlType
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,53 +52,26 @@ class OutputsMessage:
     selected_output_id: str
 
 
-def _optional_string(value: JsonObject, key: str) -> str | None:
-    if key not in value:
-        return None
-    field = value[key]
-    if not isinstance(field, str):
-        raise JsonCodecDecodeError("expected string", path=(key,))
-    return field
-
-
-def _required_string(value: JsonObject, key: str, path: tuple[str | int, ...] = ()) -> str:
-    if key not in value:
-        raise JsonCodecDecodeError("required field is missing", path=(*path, key))
-    field = value[key]
-    if not isinstance(field, str):
-        raise JsonCodecDecodeError("expected string", path=(*path, key))
-    return field
-
-
 @dataclass(frozen=True, slots=True)
 class OutputLevelSettingsCodec:
     def decode(self, value: JsonObject) -> OutputLevelSettings:
-        common = CHANNEL_CONTROL_SETTINGS_CODEC.decode(value)
-        extra = deepcopy(common.extra)
-        extra.pop("outputDeviceId", None)
-        extra.pop("outputId", None)
+        common = decode_level_control_settings(
+            value,
+            target_keys=("channelId", "mixId", "outputDeviceId", "outputId"),
+        )
         return OutputLevelSettings(
-            device_id=_optional_string(value, "outputDeviceId"),
-            output_id=_optional_string(value, "outputId"),
+            device_id=optional_string(value, "outputDeviceId"),
+            output_id=optional_string(value, "outputId"),
             control_type=common.control_type,
             set_level=common.set_level,
             fade_seconds=common.fade_seconds,
             adjustment=common.adjustment,
             style=common.style,
-            extra=extra,
+            extra=common.extra,
         )
 
     def encode(self, value: OutputLevelSettings) -> JsonObject:
-        result = CHANNEL_CONTROL_SETTINGS_CODEC.encode(
-            ChannelControlSettings(
-                control_type=value.control_type,
-                set_level=value.set_level,
-                fade_seconds=value.fade_seconds,
-                adjustment=value.adjustment,
-                style=value.style,
-                extra=deepcopy(value.extra),
-            )
-        )
+        result = encode_level_control_settings(value)
         if value.device_id is None:
             result.pop("outputDeviceId", None)
         else:
@@ -110,32 +86,16 @@ class OutputLevelSettingsCodec:
 @dataclass(frozen=True, slots=True)
 class GetOutputsRequestCodec:
     def decode(self, value: JsonObject) -> GetOutputsRequest:
-        event = _required_string(value, "event")
-        if event != "getOutputs":
-            raise JsonCodecDecodeError("expected 'getOutputs'", path=("event",))
-        raw_controller = _optional_string(value, "controller")
-        if raw_controller is None:
-            return GetOutputsRequest()
-        try:
-            return GetOutputsRequest(Controller(raw_controller))
-        except ValueError as exc:
-            supported = ", ".join(repr(item.value) for item in Controller)
-            raise JsonCodecDecodeError(
-                f"unsupported controller {raw_controller!r}; expected one of {supported}",
-                path=("controller",),
-            ) from exc
+        return GetOutputsRequest(decode_controller_request(value, "getOutputs"))
 
     def encode(self, value: GetOutputsRequest) -> JsonObject:
-        result: JsonObject = {"event": "getOutputs"}
-        if value.controller is not None:
-            result["controller"] = value.controller.value
-        return result
+        return encode_controller_request("getOutputs", value.controller)
 
 
 @dataclass(frozen=True, slots=True)
 class OutputsMessageCodec:
     def decode(self, value: JsonObject) -> OutputsMessage:
-        event = _required_string(value, "event")
+        event = required_string(value, "event")
         if event != "outputs":
             raise JsonCodecDecodeError("expected 'outputs'", path=("event",))
         raw_outputs = value.get("outputs")
@@ -148,15 +108,15 @@ class OutputsMessageCodec:
                 raise JsonCodecDecodeError("expected object", path=output_path)
             outputs.append(
                 OutputOption(
-                    device_id=_required_string(raw_output, "deviceId", output_path),
-                    output_id=_required_string(raw_output, "outputId", output_path),
-                    name=_required_string(raw_output, "name", output_path),
+                    device_id=required_string(raw_output, "deviceId", output_path),
+                    output_id=required_string(raw_output, "outputId", output_path),
+                    name=required_string(raw_output, "name", output_path),
                 )
             )
         return OutputsMessage(
             outputs=tuple(outputs),
-            selected_device_id=_required_string(value, "selectedDeviceId"),
-            selected_output_id=_required_string(value, "selectedOutputId"),
+            selected_device_id=required_string(value, "selectedDeviceId"),
+            selected_output_id=required_string(value, "selectedOutputId"),
         )
 
     def encode(self, value: OutputsMessage) -> JsonObject:

@@ -2,28 +2,25 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass, field
-from enum import StrEnum
-from math import isfinite
 
 from mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
 
+from .level_control_models import (
+    LevelControlStyle,
+    LevelControlType,
+    decode_controller_request,
+    decode_level_control_settings,
+    encode_controller_request,
+    encode_level_control_settings,
+    optional_string,
+    required_string,
+)
+
 ALL_MIX_ID = "all"
 
-
-class ChannelControlType(StrEnum):
-    MUTE = "mute"
-    SET = "set"
-    ADJUST = "adjust"
-
-
-class ChannelControlStyle(StrEnum):
-    STATIC = "static"
-    DYNAMIC = "dynamic"
-    LEVEL_METER_AND_VOLUME_SLIDER = "level-meter-and-volume-slider"
-    LEVEL_METER = "level-meter"
-    VOLUME_SLIDER = "volume-slider"
+ChannelControlType = LevelControlType
+ChannelControlStyle = LevelControlStyle
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,92 +60,26 @@ class ChannelsMessage:
     selected_mix_id: str
 
 
-def _optional_string(value: JsonObject, key: str) -> str | None:
-    if key not in value:
-        return None
-    field = value[key]
-    if not isinstance(field, str):
-        raise JsonCodecDecodeError("expected string", path=(key,))
-    return field
-
-
-def _number(
-    value: JsonObject,
-    key: str,
-    default: float,
-    minimum: float,
-    maximum: float,
-) -> float:
-    if key not in value:
-        return default
-    field = value[key]
-    if isinstance(field, bool) or not isinstance(field, (int, float)):
-        raise JsonCodecDecodeError("expected number", path=(key,))
-    number = float(field)
-    if not isfinite(number):
-        raise JsonCodecDecodeError("expected finite number", path=(key,))
-    if number < minimum or number > maximum:
-        raise JsonCodecDecodeError(
-            f"expected number from {minimum:g} to {maximum:g}",
-            path=(key,),
-        )
-    return number
-
-
-def _control_type(value: JsonObject) -> ChannelControlType:
-    raw_type = _optional_string(value, "type")
-    if raw_type is None:
-        return ChannelControlType.MUTE
-    try:
-        return ChannelControlType(raw_type)
-    except ValueError as exc:
-        raise JsonCodecDecodeError(
-            "expected 'mute', 'set', or 'adjust'",
-            path=("type",),
-        ) from exc
-
-
-def _style(value: JsonObject) -> ChannelControlStyle:
-    raw_style = _optional_string(value, "style")
-    if raw_style is None:
-        return ChannelControlStyle.STATIC
-    try:
-        return ChannelControlStyle(raw_style)
-    except ValueError as exc:
-        raise JsonCodecDecodeError(
-            "expected a supported button or encoder style",
-            path=("style",),
-        ) from exc
-
-
-def _required_string(value: JsonObject, key: str, path: tuple[str | int, ...] = ()) -> str:
-    if key not in value:
-        raise JsonCodecDecodeError("required field is missing", path=(*path, key))
-    field = value[key]
-    if not isinstance(field, str):
-        raise JsonCodecDecodeError("expected string", path=(*path, key))
-    return field
-
-
 @dataclass(frozen=True, slots=True)
 class ChannelControlSettingsCodec:
     def decode(self, value: JsonObject) -> ChannelControlSettings:
-        extra = deepcopy(value)
-        for key in ("channelId", "mixId", "type", "set", "fading", "adjust", "style"):
-            extra.pop(key, None)
+        common = decode_level_control_settings(
+            value,
+            target_keys=("channelId", "mixId"),
+        )
         return ChannelControlSettings(
-            channel_id=_optional_string(value, "channelId"),
-            mix_id=_optional_string(value, "mixId"),
-            control_type=_control_type(value),
-            set_level=_number(value, "set", 1.0, 0.0, 1.0),
-            fade_seconds=_number(value, "fading", 0.0, 0.0, 5.0),
-            adjustment=_number(value, "adjust", 0.01, -0.1, 0.1),
-            style=_style(value),
-            extra=extra,
+            channel_id=optional_string(value, "channelId"),
+            mix_id=optional_string(value, "mixId"),
+            control_type=common.control_type,
+            set_level=common.set_level,
+            fade_seconds=common.fade_seconds,
+            adjustment=common.adjustment,
+            style=common.style,
+            extra=common.extra,
         )
 
     def encode(self, value: ChannelControlSettings) -> JsonObject:
-        result = deepcopy(value.extra)
+        result = encode_level_control_settings(value)
         if value.channel_id is None:
             result.pop("channelId", None)
         else:
@@ -157,43 +88,22 @@ class ChannelControlSettingsCodec:
             result.pop("mixId", None)
         else:
             result["mixId"] = value.mix_id
-        result["type"] = value.control_type.value
-        result["set"] = value.set_level
-        result["fading"] = value.fade_seconds
-        result["adjust"] = value.adjustment
-        result["style"] = value.style.value
         return result
 
 
 @dataclass(frozen=True, slots=True)
 class GetChannelsRequestCodec:
     def decode(self, value: JsonObject) -> GetChannelsRequest:
-        event = _required_string(value, "event")
-        if event != "getChannels":
-            raise JsonCodecDecodeError("expected 'getChannels'", path=("event",))
-        raw_controller = _optional_string(value, "controller")
-        if raw_controller is None:
-            return GetChannelsRequest()
-        try:
-            return GetChannelsRequest(Controller(raw_controller))
-        except ValueError as exc:
-            supported = ", ".join(repr(item.value) for item in Controller)
-            raise JsonCodecDecodeError(
-                f"unsupported controller {raw_controller!r}; expected one of {supported}",
-                path=("controller",),
-            ) from exc
+        return GetChannelsRequest(decode_controller_request(value, "getChannels"))
 
     def encode(self, value: GetChannelsRequest) -> JsonObject:
-        result: JsonObject = {"event": "getChannels"}
-        if value.controller is not None:
-            result["controller"] = value.controller.value
-        return result
+        return encode_controller_request("getChannels", value.controller)
 
 
 @dataclass(frozen=True, slots=True)
 class ChannelsMessageCodec:
     def decode(self, value: JsonObject) -> ChannelsMessage:
-        event = _required_string(value, "event")
+        event = required_string(value, "event")
         if event != "channels":
             raise JsonCodecDecodeError("expected 'channels'", path=("event",))
         raw_channels = value.get("channels")
@@ -214,21 +124,21 @@ class ChannelsMessageCodec:
                     raise JsonCodecDecodeError("expected object", path=mix_path)
                 mixes.append(
                     MixOption(
-                        id=_required_string(raw_mix, "id", mix_path),
-                        name=_required_string(raw_mix, "name", mix_path),
+                        id=required_string(raw_mix, "id", mix_path),
+                        name=required_string(raw_mix, "name", mix_path),
                     )
                 )
             channels.append(
                 ChannelOption(
-                    id=_required_string(raw_channel, "id", channel_path),
-                    name=_required_string(raw_channel, "name", channel_path),
+                    id=required_string(raw_channel, "id", channel_path),
+                    name=required_string(raw_channel, "name", channel_path),
                     mixes=tuple(mixes),
                 )
             )
         return ChannelsMessage(
             channels=tuple(channels),
-            selected_channel_id=_required_string(value, "selectedChannelId"),
-            selected_mix_id=_required_string(value, "selectedMixId"),
+            selected_channel_id=required_string(value, "selectedChannelId"),
+            selected_mix_id=required_string(value, "selectedMixId"),
         )
 
     def encode(self, value: ChannelsMessage) -> JsonObject:
