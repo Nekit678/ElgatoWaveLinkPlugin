@@ -10,10 +10,7 @@ from math import cos, pi, sin
 from threading import Timer
 from typing import Any
 
-from ..action import Action
-from ..action_registry import register_action
-from ..contracts import ActionDependencies, OutputState, WaveLinkPort
-from ..mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -26,6 +23,10 @@ from ..mirabox_sdk import (
     WillAppearEvent,
     WillDisappearEvent,
 )
+
+from ..action import Action
+from ..action_registry import register_action
+from ..contracts import ActionDependencies, OutputState, WaveLinkPort
 from .output_level_models import (
     GET_OUTPUTS_REQUEST_CODEC,
     OUTPUT_LEVEL_SETTINGS_CODEC,

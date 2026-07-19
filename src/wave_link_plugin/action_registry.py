@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from mirabox_sdk import Action, ActionRegistry, JsonObject
+
 from .contracts import ActionDependencies
-from .mirabox_sdk import Action, ActionRegistry, JsonObject
 
 ACTION_REGISTRY: ActionRegistry[ActionDependencies] = ActionRegistry()
 register_action = ACTION_REGISTRY.register

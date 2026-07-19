@@ -6,6 +6,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from mirabox_sdk import property_inspector_client_bytes
+
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ID = "com.nekit678.wave-link"
 PLUGIN_DIRECTORY = ROOT / f"{PLUGIN_ID}.sdPlugin"
@@ -132,6 +134,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("client.setSettings", action)
         self.assertNotIn("new WebSocket", action)
         self.assertNotIn("connectElgatoStreamDeckSocket", action)
+        self.assertEqual(client.encode("utf-8"), property_inspector_client_bytes())
 
     def test_channel_control_has_unmuted_and_muted_states(self) -> None:
         action = next(

@@ -10,10 +10,7 @@ from math import cos, pi, sin
 from threading import Timer
 from typing import Any
 
-from ..action import Action
-from ..action_registry import register_action
-from ..contracts import ActionDependencies, MixState, WaveLinkPort
-from ..mirabox_sdk import (
+from mirabox_sdk import (
     Controller,
     Coordinates,
     DialDownEvent,
@@ -26,6 +23,10 @@ from ..mirabox_sdk import (
     WillAppearEvent,
     WillDisappearEvent,
 )
+
+from ..action import Action
+from ..action_registry import register_action
+from ..contracts import ActionDependencies, MixState, WaveLinkPort
 from .channel_control import _image_data_uri, _mix_icon_svg_at, _resolved_mix_icon_name
 from .mix_level_models import (
     GET_MIXES_REQUEST_CODEC,

@@ -42,9 +42,10 @@ meter/volume slider, что и Channel Level с Mix Level.
 
 Плагин собран как модульный монолит с явными границами:
 
-- `mirabox_sdk/` — изолированный внутренний SDK: объектные модели событий и
-  команд, публичные протоколы, WebSocket-транспорт, базовый `Action`, реестр
-  actions, полный runtime плагина и общий CLI-runner согласно разделам
+- [`mirabox-stream-dock-sdk`](https://github.com/Nekit678/MiraboxStreamDockSDK)
+  предоставляет объектные модели событий и команд, публичные протоколы,
+  WebSocket-транспорт, базовый `Action`, реестр actions, полный runtime плагина
+  и общий CLI-runner согласно разделам
   [Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
   [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
 - `contracts.py` содержит контракты сервиса Wave Link и общие модели каналов,
@@ -76,7 +77,7 @@ UUID и context и не мешает доставить событие оста�
 затем вызвать `run_plugin_cli()` со своей bootstrap-фабрикой. Wire-протокол,
 dispatch и lifecycle повторно реализовывать не требуется.
 
-Внутри `mirabox_sdk` код разделён по назначению: `events.py` содержит входящие
+Во внешнем пакете `mirabox_sdk` код разделён по назначению: `events.py` содержит входящие
 объектные модели, `commands.py` — исходящие команды, `parser.py` — строгую
 проверку JSON, `errors.py` — диагностические исключения, `connection.py` —
 WebSocket-транспорт, `action.py` и `action_registry.py` — модель и реестр
@@ -94,13 +95,16 @@ actions, `plugin.py` — runtime и dispatch, а `cli.py` — стандартн
 `UnknownStreamDockEvent`; при необходимости его можно запретить аргументом
 `allow_unknown=False`.
 
-Property Inspector подключает `property-inspector/mirabox-sdk.js` перед своим
-сценарием. Общий клиент устанавливает `connectElgatoStreamDeckSocket`, выполняет
-WebSocket-регистрацию, хранит актуальные settings и изолированно доставляет
-входящие события подписчикам. Конкретный inspector использует глобальный объект
-`MiraBoxPropertyInspector`: подписывается через `on()`, отправляет сообщения
-action через `sendToPlugin()` и сохраняет settings через `setSettings()` или
-`updateSettings()`.
+Property Inspector подключает сгенерированный `property-inspector/mirabox-sdk.js`
+перед своим сценарием. Версия файла проверяется по установленному SDK при
+упаковке релиза; обновить её можно командой
+`mirabox-sdk copy-property-inspector --force
+com.nekit678.wave-link.sdPlugin/property-inspector`. Общий клиент устанавливает
+`connectElgatoStreamDeckSocket`, выполняет WebSocket-регистрацию, хранит
+актуальные settings и изолированно доставляет входящие события подписчикам.
+Конкретный inspector использует глобальный объект `MiraBoxPropertyInspector`:
+подписывается через `on()`, отправляет сообщения action через `sendToPlugin()` и
+сохраняет settings через `setSettings()` или `updateSettings()`.
 
 ## Требования
 
@@ -117,6 +121,14 @@ action через `sendToPlugin()` и сохраняет settings через `se
 py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
+python -m pip install -e ".[build,dev]"
+```
+
+Для одновременной разработки плагина и локальной копии SDK сначала установите
+SDK, затем плагин:
+
+```powershell
+python -m pip install -e "..\MiraboxStreamDockSDK"
 python -m pip install -e ".[build,dev]"
 ```
 
@@ -190,7 +202,6 @@ GitHub Release. Если версия тега не совпадает с кон
 ```text
 com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
 src/wave_link_plugin/             Python-пакет
-src/wave_link_plugin/mirabox_sdk/ внутренний типизированный SDK MiraBox
 src/wave_link_plugin/actions/     реализации actions
 tests/                            автоматические проверки
 scripts/                          упаковка релиза и служебные сценарии

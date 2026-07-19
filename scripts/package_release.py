@@ -9,8 +9,11 @@ import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from mirabox_sdk import property_inspector_client_bytes
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_NAME = "com.nekit678.wave-link.sdPlugin"
+PROPERTY_INSPECTOR_CLIENT_PATH = PurePosixPath("property-inspector/mirabox-sdk.js")
 
 
 def _read_versions(project_root: Path) -> tuple[str, str, str]:
@@ -75,6 +78,17 @@ def _write_file(archive: zipfile.ZipFile, source: Path, archive_name: str) -> No
     archive.writestr(info, source.read_bytes())
 
 
+def _validate_property_inspector_client(bundle_directory: Path) -> None:
+    client = bundle_directory / PROPERTY_INSPECTOR_CLIENT_PATH
+    if not client.is_file():
+        raise FileNotFoundError(f"Property Inspector SDK client does not exist: {client}")
+    if client.read_bytes() != property_inspector_client_bytes():
+        raise ValueError(
+            "Property Inspector SDK client is out of date; run "
+            f"'mirabox-sdk copy-property-inspector --force {client.parent}'"
+        )
+
+
 def create_release_package(
     project_root: Path,
     executable: Path,
@@ -95,6 +109,7 @@ def create_release_package(
         raise FileNotFoundError(f"Plugin bundle does not exist: {bundle_directory}")
 
     version = _validated_version(project_root, tag)
+    _validate_property_inspector_client(bundle_directory)
     manifest = json.loads((bundle_directory / "manifest.json").read_text(encoding="utf-8"))
     code_path = _validated_code_path(manifest)
 
