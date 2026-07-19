@@ -183,14 +183,23 @@ def _render_mix_display_image(
         '      <stop stop-color="#383838"/>\n'
         '      <stop offset="1" stop-color="#292929"/>\n'
         "    </linearGradient>\n"
+        '    <linearGradient id="dialFill" x1="79.5" y1="65" x2="79.5" y2="105"'
+        ' gradientUnits="userSpaceOnUse">\n'
+        '      <stop stop-color="#FFFFFF" stop-opacity="0.12"/>\n'
+        '      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/>\n'
+        "    </linearGradient>\n"
         '    <clipPath id="titleClip"><rect x="47" y="6" width="145" height="35"/></clipPath>\n'
         "  </defs>\n"
         f'  <rect x="0.75" y="0.75" width="198.5" height="98.5" rx="14"'
         f' fill="url(#cardFill)" stroke="{border}" stroke-width="1.5"/>\n'
+        '  <path d="M14 1.5H186C193 1.5 198.5 7 198.5 14" stroke="#FFFFFF"'
+        ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
         f"{icon}{mute_slash}"
         f'  <text x="48" y="30" fill="#F4F5F6" font-family="Arial, sans-serif"'
         f' font-size="18" font-weight="700" clip-path="url(#titleClip)">{escape(title)}</text>\n'
         f"{''.join(ticks)}"
+        f'  <circle cx="{dial_center_x:g}" cy="{dial_center_y:g}" r="42.9"'
+        ' fill="url(#dialFill)" stroke="#050505" stroke-opacity="0.55" stroke-width="4"/>\n'
         f'  <path d="{arc_path}" stroke="#050607" stroke-opacity="0.58"'
         ' stroke-width="4.4" stroke-linecap="round" fill="none"/>\n'
         f'  <path {scale_attribute} data-scale-kind="{scale_kind}"'

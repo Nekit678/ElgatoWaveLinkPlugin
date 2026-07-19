@@ -343,6 +343,9 @@ class MixLevelActionTests(unittest.TestCase):
 
         initial = self.rendered_image()
         self.assertIn('width="200" height="100"', initial)
+        self.assertIn('id="dialFill"', initial)
+        self.assertIn('d="M14 1.5H186C193 1.5 198.5 7 198.5 14"', initial)
+        self.assertIn('circle cx="79.5" cy="105" r="42.9"', initial)
         self.assertIn('data-level-meter="true"', initial)
         self.assertIn(action._on_mix_meter_changed, self.wave_link.meter_listeners)
 
