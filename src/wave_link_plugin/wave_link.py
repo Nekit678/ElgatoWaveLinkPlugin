@@ -807,9 +807,12 @@ class WaveLinkService(WaveLinkPort):
             self._subscribed_mix_meters.clear()
             self._subscribed_output_meters.clear()
 
-    def _on_channels_changed(self, event: WaveLinkEvent) -> None:
+    async def _on_channels_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Channel):
-            self._replace_channels(event)
+            channels = self._replace_channels(event)
+            client = self._client
+            if client is not None:
+                await self._sync_channel_meter_subscriptions(client, channels)
 
     def _on_channel_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, Channel):
@@ -818,9 +821,12 @@ class WaveLinkService(WaveLinkPort):
             mixes = dict(self._mixes)
         self._update_channel(self._channel_state(event, mixes))
 
-    def _on_mixes_changed(self, event: WaveLinkEvent) -> None:
+    async def _on_mixes_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Mix):
-            self._replace_mixes(event)
+            mixes = self._replace_mixes(event)
+            client = self._client
+            if client is not None:
+                await self._sync_mix_meter_subscriptions(client, mixes)
 
     def _on_mix_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, Mix):

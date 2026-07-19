@@ -334,9 +334,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             await finish_fade.wait()
 
         with patch("wave_link_plugin.wave_link.asyncio.sleep", side_effect=wait_during_fade):
-            fade_task = asyncio.create_task(
-                self.service._set_mix_level("monitor", 0.5, 0.2)
-            )
+            fade_task = asyncio.create_task(self.service._set_mix_level("monitor", 0.5, 0.2))
             await fade_started.wait()
             try:
                 state = await asyncio.wait_for(
@@ -359,9 +357,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             await finish_fade.wait()
 
         with patch("wave_link_plugin.wave_link.asyncio.sleep", side_effect=wait_during_fade):
-            fade_task = asyncio.create_task(
-                self.service._set_mix_level("monitor", 0.0, 1.0)
-            )
+            fade_task = asyncio.create_task(self.service._set_mix_level("monitor", 0.0, 1.0))
             await fade_started.wait()
             fade_was_cancelled = False
             try:
@@ -521,9 +517,9 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.service.channels[0].mixes[0].name, "Headphones")
 
-    def test_typed_collection_events_replace_channel_and_mix_state(self) -> None:
-        self.service._on_channels_changed(self.client.channels)
-        self.service._on_mixes_changed(self.client.mixes)
+    async def test_typed_collection_events_replace_channel_and_mix_state(self) -> None:
+        await self.service._on_channels_changed(self.client.channels)
+        await self.service._on_mixes_changed(self.client.mixes)
 
         self.assertEqual([channel.id for channel in self.service.channels], ["microphone", "music"])
         self.assertEqual(self.service.channels[0].mixes[0].name, "Monitor Mix")
@@ -604,6 +600,36 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ("channel", "music", True, "stream"),
                 ("mix", "monitor", True, None),
                 ("mix", "stream", True, None),
+            ],
+        )
+
+    async def test_collection_events_subscribe_new_channel_and_mix_meters(self) -> None:
+        await self.service._refresh_channels()
+        self.client.meter_subscription_calls.clear()
+        channels = [
+            *self.client.channels,
+            Channel(
+                id="voice-chat",
+                name="Voice Chat",
+                level=0.5,
+                is_muted=False,
+                mixes=[ChannelMix(id="stream", level=0.4, is_muted=False)],
+            ),
+        ]
+        mixes = [
+            *self.client.mixes,
+            Mix(id="recording", name="Recording", level=0.6, is_muted=False),
+        ]
+
+        await self.service._on_channels_changed(channels)
+        await self.service._on_mixes_changed(mixes)
+
+        self.assertEqual(
+            self.client.meter_subscription_calls,
+            [
+                ("channel", "voice-chat", True, None),
+                ("channel", "voice-chat", True, "stream"),
+                ("mix", "recording", True, None),
             ],
         )
 
