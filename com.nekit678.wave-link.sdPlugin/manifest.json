@@ -55,6 +55,34 @@
         "Knob",
         "SecondaryScreen"
       ]
+    },
+    {
+      "UUID": "com.nekit678.wave-link.output-level",
+      "Icon": "assets/output-level.svg",
+      "Name": "Output Level",
+      "Tooltip": "Mute, set, or adjust a physical audio output level",
+      "PropertyInspectorPath": "property-inspector/output-level.html",
+      "state": 0,
+      "States": [
+        {
+          "Image": "assets/output-unmuted.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "assets/output-muted.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": true,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad",
+        "Knob",
+        "SecondaryScreen"
+      ]
     }
   ],
   "Version": "0.1.0",

@@ -11,11 +11,21 @@ from wavelink_adapter import (
     ConnectionState,
     ImageInfo,
     LevelMeterChanged,
+    MainOutput,
     MeterEntry,
     Mix,
+    Output,
+    OutputDevice,
+    OutputDevices,
 )
 
-from wave_link_plugin.contracts import ChannelMixState, ChannelState, MixState, WaveLinkPort
+from wave_link_plugin.contracts import (
+    ChannelMixState,
+    ChannelState,
+    MixState,
+    OutputState,
+    WaveLinkPort,
+)
 from wave_link_plugin.wave_link import WaveLinkService
 
 MICROPHONE_IMAGE = (
@@ -63,6 +73,29 @@ class FakeWaveLinkClient:
                 image=ImageInfo(name="stream"),
             ),
         ]
+        self.output_devices = [
+            OutputDevice(
+                id="nvidia",
+                name="HDMI (NVIDIA High Definition Audio)",
+                outputs=[
+                    Output(
+                        id="hdmi",
+                        name="HDMI",
+                        level=0.65,
+                        is_muted=False,
+                    )
+                ],
+            ),
+            OutputDevice(
+                id="interface",
+                name="Audio Interface",
+                outputs=[
+                    Output(id="headphones", name="Headphones", level=0.4, is_muted=True),
+                    Output(id="line-out", name="Line Out", level=0.8, is_muted=False),
+                    Output(id="routing-only", name="Routing", level=None, is_muted=False),
+                ],
+            ),
+        ]
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
         self.level_calls: list[tuple[str, float]] = []
@@ -70,6 +103,8 @@ class FakeWaveLinkClient:
         self.mix_level_calls: list[tuple[str, str, float]] = []
         self.master_mix_mute_calls: list[tuple[str, bool]] = []
         self.master_mix_level_calls: list[tuple[str, float]] = []
+        self.output_mute_calls: list[tuple[str, str, bool]] = []
+        self.output_level_calls: list[tuple[str, str, float]] = []
         self.meter_subscription_calls: list[tuple[str, str, bool, str | None]] = []
         self.close_calls = 0
 
@@ -95,6 +130,12 @@ class FakeWaveLinkClient:
 
     async def get_mixes(self) -> list[Mix]:
         return self.mixes
+
+    async def get_output_devices(self) -> OutputDevices:
+        return OutputDevices(
+            main_output=MainOutput(output_device_id="nvidia", output_id="hdmi"),
+            output_devices=self.output_devices,
+        )
 
     async def set_channel_mute(self, channel_id: str, muted: bool) -> None:
         self.mute_calls.append((channel_id, muted))
@@ -137,6 +178,28 @@ class FakeWaveLinkClient:
         self.master_mix_level_calls.append((mix_id, level))
         mix = next(mix for mix in self.mixes if mix.id == mix_id)
         mix.level = level
+
+    async def set_output_mute(
+        self,
+        device_id: str,
+        output_id: str,
+        muted: bool,
+    ) -> None:
+        self.output_mute_calls.append((device_id, output_id, muted))
+        device = next(device for device in self.output_devices if device.id == device_id)
+        output = next(output for output in device.outputs or () if output.id == output_id)
+        output.is_muted = muted
+
+    async def set_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        level: float,
+    ) -> None:
+        self.output_level_calls.append((device_id, output_id, level))
+        device = next(device for device in self.output_devices if device.id == device_id)
+        output = next(output for output in device.outputs or () if output.id == output_id)
+        output.level = level
 
     async def subscribe_level_meter(
         self,
@@ -269,6 +332,65 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.level, 1.0)
         self.assertEqual(self.client.master_mix_level_calls, [("monitor", 1.0)])
 
+    async def test_toggle_output_mute_uses_fresh_physical_output_state(self) -> None:
+        snapshots: list[tuple[OutputState, ...]] = []
+        self.service.add_output_listener(snapshots.append)
+
+        first = await self.service._toggle_output_mute("nvidia", "hdmi")
+        second = await self.service._toggle_output_mute("nvidia", "hdmi")
+
+        self.assertTrue(first.is_muted)
+        self.assertFalse(second.is_muted)
+        self.assertEqual(first.name, "HDMI (NVIDIA High Definition Audio)")
+        self.assertEqual(first.level, 0.65)
+        self.assertEqual(
+            self.client.output_mute_calls,
+            [("nvidia", "hdmi", True), ("nvidia", "hdmi", False)],
+        )
+        self.assertEqual(snapshots[-1][0], second)
+
+    async def test_set_output_level_fades_and_publishes_result(self) -> None:
+        sleep = AsyncMock()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", sleep):
+            state = await self.service._set_output_level("nvidia", "hdmi", 0.45, 0.2)
+
+        self.assertEqual(
+            self.client.output_level_calls,
+            [("nvidia", "hdmi", 0.55), ("nvidia", "hdmi", 0.45)],
+        )
+        self.assertEqual(sleep.await_args_list, [call(0.1), call(0.1)])
+        self.assertEqual(state.level, 0.45)
+
+    async def test_adjust_output_level_uses_fresh_state_and_clamps_result(self) -> None:
+        self.client.output_devices[0].outputs[0].level = 0.98  # type: ignore[index]
+
+        state = await self.service._adjust_output_level("nvidia", "hdmi", 0.1)
+
+        self.assertEqual(state.level, 1.0)
+        self.assertEqual(self.client.output_level_calls, [("nvidia", "hdmi", 1.0)])
+
+    async def test_unknown_output_is_rejected_without_setter_call(self) -> None:
+        with self.assertRaisesRegex(LookupError, "missing"):
+            await self.service._toggle_output_mute("nvidia", "missing")
+
+        self.assertEqual(self.client.output_mute_calls, [])
+
+    async def test_output_refresh_failure_does_not_block_channel_connection(self) -> None:
+        refresh_channels = AsyncMock()
+        refresh_outputs = AsyncMock(side_effect=RuntimeError("outputs unavailable"))
+
+        with (
+            patch.object(self.service, "_refresh_channels", refresh_channels),
+            patch.object(self.service, "_refresh_outputs", refresh_outputs),
+            self.assertLogs("wave_link_plugin.wave_link", level="WARNING") as logs,
+        ):
+            await self.service._connect_until_ready()
+
+        refresh_channels.assert_awaited_once_with()
+        refresh_outputs.assert_awaited_once_with()
+        self.assertTrue(any("outputs unavailable" in message for message in logs.output))
+
     async def test_set_channel_mix_level_publishes_exact_level(self) -> None:
         snapshots: list[tuple[ChannelState, ...]] = []
         self.service.add_channel_listener(snapshots.append)
@@ -358,6 +480,57 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
+    async def test_output_events_replace_and_merge_physical_output_state(self) -> None:
+        snapshots: list[tuple[OutputState, ...]] = []
+        self.service.add_output_listener(snapshots.append)
+
+        await self.service._on_output_devices_changed(
+            OutputDevices(
+                main_output=MainOutput(output_device_id="nvidia", output_id="hdmi"),
+                output_devices=self.client.output_devices,
+            )
+        )
+
+        self.assertEqual(
+            self.service.outputs,
+            (
+                OutputState(
+                    device_id="nvidia",
+                    output_id="hdmi",
+                    name="HDMI (NVIDIA High Definition Audio)",
+                    level=0.65,
+                    is_muted=False,
+                ),
+                OutputState(
+                    device_id="interface",
+                    output_id="headphones",
+                    name="Audio Interface — Headphones",
+                    level=0.4,
+                    is_muted=True,
+                ),
+                OutputState(
+                    device_id="interface",
+                    output_id="line-out",
+                    name="Audio Interface — Line Out",
+                    level=0.8,
+                    is_muted=False,
+                ),
+            ),
+        )
+        self.client.output_devices[0].outputs[0].level = 0.25  # type: ignore[index]
+        self.service._on_output_device_changed(self.client.output_devices[0])
+
+        self.assertEqual(self.service.outputs[0].level, 0.25)
+        self.assertEqual(snapshots[-1][0].level, 0.25)
+        self.assertEqual(
+            self.client.meter_subscription_calls,
+            [
+                ("output", "hdmi", True, None),
+                ("output", "headphones", True, None),
+                ("output", "line-out", True, None),
+            ],
+        )
+
     async def test_refresh_subscribes_to_each_channel_and_mix_meter_once(self) -> None:
         await self.service._refresh_channels()
         await self.service._refresh_channels()
@@ -372,6 +545,24 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ("channel", "music", True, "stream"),
                 ("mix", "monitor", True, None),
                 ("mix", "stream", True, None),
+            ],
+        )
+
+    async def test_refresh_outputs_filters_uncontrolled_items_and_subscribes_once(self) -> None:
+        first = await self.service._refresh_outputs()
+        second = await self.service._refresh_outputs()
+
+        self.assertEqual(first, second)
+        self.assertEqual(
+            [output.output_id for output in first],
+            ["hdmi", "headphones", "line-out"],
+        )
+        self.assertEqual(
+            self.client.meter_subscription_calls,
+            [
+                ("output", "hdmi", True, None),
+                ("output", "headphones", True, None),
+                ("output", "line-out", True, None),
             ],
         )
 
@@ -422,6 +613,26 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(samples, [("monitor", 0.73), ("stream", 0.0)])
 
+    def test_level_meter_event_publishes_loudest_normalized_output_sample(self) -> None:
+        samples: list[tuple[str, float]] = []
+        self.service.add_output_meter_listener(
+            lambda output_id, level: samples.append((output_id, level))
+        )
+
+        self.service._on_level_meter_changed(
+            LevelMeterChanged(
+                output_devices=[
+                    MeterEntry(
+                        id="hdmi",
+                        level_left_percentage=0.35,
+                        level_right_percentage=0.81,
+                    )
+                ]
+            )
+        )
+
+        self.assertEqual(samples, [("hdmi", 0.81)])
+
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
     def test_background_service_connects_refreshes_and_closes(self) -> None:
@@ -460,6 +671,9 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
                 ("channel", "music", True, "stream"),
                 ("mix", "monitor", True, None),
                 ("mix", "stream", True, None),
+                ("output", "hdmi", True, None),
+                ("output", "headphones", True, None),
+                ("output", "line-out", True, None),
             ],
         )
         self.assertEqual(client.close_calls, 1)

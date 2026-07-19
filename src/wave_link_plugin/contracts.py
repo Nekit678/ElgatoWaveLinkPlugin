@@ -45,10 +45,23 @@ class MixState:
     image_name: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class OutputState:
+    """One controllable physical output exposed by Wave Link."""
+
+    device_id: str
+    output_id: str
+    name: str
+    level: float
+    is_muted: bool
+
+
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
 ChannelMeterListener = Callable[[str, str | None, float], None]
 MixListener = Callable[[tuple[MixState, ...]], None]
 MixMeterListener = Callable[[str, float], None]
+OutputListener = Callable[[tuple[OutputState, ...]], None]
+OutputMeterListener = Callable[[str, float], None]
 
 
 class WaveLinkPort(Protocol):
@@ -61,6 +74,10 @@ class WaveLinkPort(Protocol):
     @property
     @abstractmethod
     def mixes(self) -> tuple[MixState, ...]: ...
+
+    @property
+    @abstractmethod
+    def outputs(self) -> tuple[OutputState, ...]: ...
 
     @abstractmethod
     def start(self) -> None: ...
@@ -93,10 +110,25 @@ class WaveLinkPort(Protocol):
     def remove_mix_meter_listener(self, listener: MixMeterListener) -> None: ...
 
     @abstractmethod
+    def add_output_listener(self, listener: OutputListener) -> None: ...
+
+    @abstractmethod
+    def remove_output_listener(self, listener: OutputListener) -> None: ...
+
+    @abstractmethod
+    def add_output_meter_listener(self, listener: OutputMeterListener) -> None: ...
+
+    @abstractmethod
+    def remove_output_meter_listener(self, listener: OutputMeterListener) -> None: ...
+
+    @abstractmethod
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]: ...
 
     @abstractmethod
     def refresh_mixes(self) -> Future[tuple[MixState, ...]]: ...
+
+    @abstractmethod
+    def refresh_outputs(self) -> Future[tuple[OutputState, ...]]: ...
 
     @abstractmethod
     def toggle_mix_mute(self, mix_id: str) -> Future[MixState]: ...
@@ -115,6 +147,30 @@ class WaveLinkPort(Protocol):
         mix_id: str,
         adjustment: float,
     ) -> Future[MixState]: ...
+
+    @abstractmethod
+    def toggle_output_mute(
+        self,
+        device_id: str,
+        output_id: str,
+    ) -> Future[OutputState]: ...
+
+    @abstractmethod
+    def set_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[OutputState]: ...
+
+    @abstractmethod
+    def adjust_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        adjustment: float,
+    ) -> Future[OutputState]: ...
 
     @abstractmethod
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]: ...

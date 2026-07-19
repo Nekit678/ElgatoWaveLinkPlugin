@@ -15,6 +15,9 @@ from wavelink_adapter import (
     ConnectionState,
     LevelMeterChanged,
     Mix,
+    Output,
+    OutputDevice,
+    OutputDevices,
     WaveLinkClient,
     WaveLinkEvent,
 )
@@ -27,6 +30,9 @@ from .contracts import (
     MixListener,
     MixMeterListener,
     MixState,
+    OutputListener,
+    OutputMeterListener,
+    OutputState,
     WaveLinkPort,
 )
 
@@ -73,12 +79,16 @@ class WaveLinkService(WaveLinkPort):
         self._state_lock = threading.RLock()
         self._channels: dict[str, ChannelState] = {}
         self._mixes: dict[str, Mix] = {}
+        self._outputs: dict[tuple[str, str], OutputState] = {}
         self._listeners: set[ChannelListener] = set()
         self._meter_listeners: set[ChannelMeterListener] = set()
         self._mix_listeners: set[MixListener] = set()
         self._mix_meter_listeners: set[MixMeterListener] = set()
+        self._output_listeners: set[OutputListener] = set()
+        self._output_meter_listeners: set[OutputMeterListener] = set()
         self._subscribed_channel_meters: set[tuple[str, str | None]] = set()
         self._subscribed_mix_meters: set[str] = set()
+        self._subscribed_output_meters: set[str] = set()
 
     @property
     def channels(self) -> tuple[ChannelState, ...]:
@@ -91,6 +101,12 @@ class WaveLinkService(WaveLinkPort):
         """Return the latest thread-safe mix snapshot."""
         with self._state_lock:
             return tuple(self._mix_state(mix) for mix in self._mixes.values())
+
+    @property
+    def outputs(self) -> tuple[OutputState, ...]:
+        """Return the latest thread-safe physical-output snapshot."""
+        with self._state_lock:
+            return tuple(self._outputs.values())
 
     def start(self) -> None:
         """Start the Wave Link event loop without blocking Stream Dock."""
@@ -183,6 +199,29 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._mix_meter_listeners.discard(listener)
 
+    def add_output_listener(self, listener: OutputListener) -> None:
+        """Subscribe to complete physical-output snapshots."""
+        with self._state_lock:
+            self._output_listeners.add(listener)
+            outputs = tuple(self._outputs.values())
+        if outputs:
+            listener(outputs)
+
+    def remove_output_listener(self, listener: OutputListener) -> None:
+        """Remove a previously registered physical-output listener."""
+        with self._state_lock:
+            self._output_listeners.discard(listener)
+
+    def add_output_meter_listener(self, listener: OutputMeterListener) -> None:
+        """Subscribe to normalized real-time physical-output meter samples."""
+        with self._state_lock:
+            self._output_meter_listeners.add(listener)
+
+    def remove_output_meter_listener(self, listener: OutputMeterListener) -> None:
+        """Remove a previously registered physical-output meter listener."""
+        with self._state_lock:
+            self._output_meter_listeners.discard(listener)
+
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         """Fetch the current Wave Link channel list."""
         return self._submit(self._refresh_channels())
@@ -190,6 +229,10 @@ class WaveLinkService(WaveLinkPort):
     def refresh_mixes(self) -> Future[tuple[MixState, ...]]:
         """Fetch the current Wave Link mix list."""
         return self._submit(self._refresh_mixes())
+
+    def refresh_outputs(self) -> Future[tuple[OutputState, ...]]:
+        """Fetch the physical outputs exposed by Wave Link."""
+        return self._submit(self._refresh_outputs())
 
     def toggle_mix_mute(self, mix_id: str) -> Future[MixState]:
         """Invert a mix's master mute state."""
@@ -214,6 +257,38 @@ class WaveLinkService(WaveLinkPort):
         """Adjust a mix's master level by a relative amount."""
         amount = _number_in_range(adjustment, "adjustment", -1.0, 1.0)
         return self._submit(self._adjust_mix_level(mix_id, amount))
+
+    def toggle_output_mute(
+        self,
+        device_id: str,
+        output_id: str,
+    ) -> Future[OutputState]:
+        """Invert one physical output's mute state."""
+        return self._submit(self._toggle_output_mute(device_id, output_id))
+
+    def set_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[OutputState]:
+        """Set a physical output level, optionally fading to it."""
+        target_level = _number_in_range(level, "level", 0.0, 1.0)
+        fade_duration = _number_in_range(fade_seconds, "fade_seconds", 0.0, 5.0)
+        return self._submit(
+            self._set_output_level(device_id, output_id, target_level, fade_duration)
+        )
+
+    def adjust_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        adjustment: float,
+    ) -> Future[OutputState]:
+        """Adjust a physical output level by a relative amount."""
+        amount = _number_in_range(adjustment, "adjustment", -1.0, 1.0)
+        return self._submit(self._adjust_output_level(device_id, output_id, amount))
 
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]:
         """Invert a channel's global mute state."""
@@ -299,6 +374,8 @@ class WaveLinkService(WaveLinkPort):
         client.on_typed("channelChanged", self._on_channel_changed)
         client.on_typed("mixesChanged", self._on_mixes_changed)
         client.on_typed("mixChanged", self._on_mix_changed)
+        client.on_typed("outputDevicesChanged", self._on_output_devices_changed)
+        client.on_typed("outputDeviceChanged", self._on_output_device_changed)
         client.on_typed("levelMeterChanged", self._on_level_meter_changed)
 
         with self._state_lock:
@@ -327,6 +404,12 @@ class WaveLinkService(WaveLinkPort):
             try:
                 await self._ensure_connected()
                 await self._refresh_channels()
+                try:
+                    await self._refresh_outputs()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Cannot refresh Wave Link outputs: %s", exc)
                 logger.info("Connected to Elgato Wave Link")
                 return
             except asyncio.CancelledError:
@@ -361,6 +444,13 @@ class WaveLinkService(WaveLinkPort):
         mixes = self._replace_mixes(await client.get_mixes())
         await self._sync_mix_meter_subscriptions(client, mixes)
         return mixes
+
+    async def _refresh_outputs(self) -> tuple[OutputState, ...]:
+        client = await self._ensure_connected()
+        output_devices = await client.get_output_devices()
+        outputs = self._replace_outputs(output_devices.output_devices)
+        await self._sync_output_meter_subscriptions(client, outputs)
+        return outputs
 
     async def _toggle_mix_mute(self, mix_id: str) -> MixState:
         toggle_lock = self._toggle_lock
@@ -424,6 +514,91 @@ class WaveLinkService(WaveLinkPort):
         if mix is None:
             raise LookupError(f"Wave Link mix not found: {mix_id}")
         return client, mix
+
+    async def _toggle_output_mute(
+        self,
+        device_id: str,
+        output_id: str,
+    ) -> OutputState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_output(device_id, output_id)
+            state = replace(current, is_muted=not current.is_muted)
+            await client.set_output_mute(device_id, output_id, state.is_muted)
+            self._update_output(state)
+            return state
+
+    async def _set_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        level: float,
+        fade_seconds: float,
+    ) -> OutputState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_output(device_id, output_id)
+            if fade_seconds == 0.0 or current.level == level:
+                await client.set_output_level(device_id, output_id, level)
+                state = replace(current, level=level)
+                self._update_output(state)
+                return state
+
+            steps = max(1, ceil(fade_seconds / _FADE_INTERVAL_SECONDS))
+            interval = fade_seconds / steps
+            start_level = current.level
+            state = current
+            for step in range(1, steps + 1):
+                await asyncio.sleep(interval)
+                next_level = start_level + (level - start_level) * step / steps
+                await client.set_output_level(device_id, output_id, next_level)
+                state = replace(current, level=next_level)
+                self._update_output(state)
+            return state
+
+    async def _adjust_output_level(
+        self,
+        device_id: str,
+        output_id: str,
+        adjustment: float,
+    ) -> OutputState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_output(device_id, output_id)
+            level = max(0.0, min(1.0, current.level + adjustment))
+            await client.set_output_level(device_id, output_id, level)
+            state = replace(current, level=level)
+            self._update_output(state)
+            return state
+
+    async def _current_output(
+        self,
+        device_id: str,
+        output_id: str,
+    ) -> tuple[WaveLinkClient, OutputState]:
+        client = await self._ensure_connected()
+        output_devices = await client.get_output_devices()
+        outputs = self._replace_outputs(output_devices.output_devices)
+        output = next(
+            (
+                item
+                for item in outputs
+                if item.device_id == device_id and item.output_id == output_id
+            ),
+            None,
+        )
+        if output is None:
+            raise LookupError(f"Wave Link output not found: {device_id}/{output_id}")
+        return client, output
 
     async def _toggle_channel_mute(self, channel_id: str) -> ChannelState:
         toggle_lock = self._toggle_lock
@@ -626,11 +801,14 @@ class WaveLinkService(WaveLinkPort):
             client.off_typed("channelChanged", self._on_channel_changed)
             client.off_typed("mixesChanged", self._on_mixes_changed)
             client.off_typed("mixChanged", self._on_mix_changed)
+            client.off_typed("outputDevicesChanged", self._on_output_devices_changed)
+            client.off_typed("outputDeviceChanged", self._on_output_device_changed)
             client.off_typed("levelMeterChanged", self._on_level_meter_changed)
             await client.close()
         with self._state_lock:
             self._subscribed_channel_meters.clear()
             self._subscribed_mix_meters.clear()
+            self._subscribed_output_meters.clear()
 
     def _on_channels_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Channel):
@@ -655,6 +833,21 @@ class WaveLinkService(WaveLinkPort):
         mixes[event.id] = event
         self._replace_mixes(list(mixes.values()))
 
+    async def _on_output_devices_changed(self, event: WaveLinkEvent) -> None:
+        if not isinstance(event, OutputDevices):
+            return
+        outputs = self._replace_outputs(event.output_devices)
+        client = self._client
+        if client is not None:
+            await self._sync_output_meter_subscriptions(client, outputs)
+
+    def _on_output_device_changed(self, event: WaveLinkEvent) -> None:
+        if not isinstance(event, OutputDevice):
+            return
+        client = self._client
+        if client is not None:
+            self._replace_outputs(list(client.output_devices))
+
     def _on_level_meter_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, LevelMeterChanged):
             return
@@ -666,6 +859,11 @@ class WaveLinkService(WaveLinkPort):
             )
         for meter in event.mixes or ():
             self._notify_mix_meter_listeners(
+                meter.id,
+                self._normalized_meter_level(meter),
+            )
+        for meter in event.output_devices or ():
+            self._notify_output_meter_listeners(
                 meter.id,
                 self._normalized_meter_level(meter),
             )
@@ -776,6 +974,41 @@ class WaveLinkService(WaveLinkPort):
                 with self._state_lock:
                     self._subscribed_mix_meters.discard(mix_id)
 
+    async def _sync_output_meter_subscriptions(
+        self,
+        client: WaveLinkClient,
+        outputs: tuple[OutputState, ...],
+    ) -> None:
+        desired_meters = {output.output_id for output in outputs}
+        with self._state_lock:
+            subscribed_meters = set(self._subscribed_output_meters)
+
+        for output_id in sorted(desired_meters - subscribed_meters):
+            try:
+                await client.subscribe_level_meter("output", output_id)
+            except Exception as exc:
+                logger.warning(
+                    "Cannot subscribe to Wave Link level meter for output %s: %s",
+                    output_id,
+                    exc,
+                )
+            else:
+                with self._state_lock:
+                    self._subscribed_output_meters.add(output_id)
+
+        for output_id in sorted(subscribed_meters - desired_meters):
+            try:
+                await client.subscribe_level_meter("output", output_id, False)
+            except Exception as exc:
+                logger.warning(
+                    "Cannot unsubscribe from Wave Link level meter for output %s: %s",
+                    output_id,
+                    exc,
+                )
+            else:
+                with self._state_lock:
+                    self._subscribed_output_meters.discard(output_id)
+
     def _replace_snapshot(
         self,
         channels: list[Channel],
@@ -819,6 +1052,25 @@ class WaveLinkService(WaveLinkPort):
         self._notify_listeners(channels)
         return states
 
+    def _replace_outputs(
+        self,
+        output_devices: list[OutputDevice],
+    ) -> tuple[OutputState, ...]:
+        states: list[OutputState] = []
+        for device in output_devices:
+            controllable_outputs = [
+                output for output in device.outputs or () if output.level is not None
+            ]
+            states.extend(
+                self._output_state(device, output, len(controllable_outputs))
+                for output in controllable_outputs
+            )
+        snapshot = tuple(states)
+        with self._state_lock:
+            self._outputs = {(output.device_id, output.output_id): output for output in snapshot}
+        self._notify_output_listeners(snapshot)
+        return snapshot
+
     def _update_mix(self, mix: MixState) -> None:
         with self._state_lock:
             current = self._mixes.get(mix.id)
@@ -853,6 +1105,15 @@ class WaveLinkService(WaveLinkPort):
             self._channels[channel_id] = updated
             channels = tuple(self._channels.values())
         self._notify_listeners(channels)
+
+    def _update_output(self, output: OutputState) -> None:
+        with self._state_lock:
+            key = (output.device_id, output.output_id)
+            if key not in self._outputs:
+                return
+            self._outputs[key] = output
+            outputs = tuple(self._outputs.values())
+        self._notify_output_listeners(outputs)
 
     @staticmethod
     def _channel_state(channel: Channel, mixes: dict[str, Mix]) -> ChannelState:
@@ -900,6 +1161,23 @@ class WaveLinkService(WaveLinkPort):
             is_muted=bool(mix.is_muted),
             image=mix.image.img_data if mix.image is not None else None,
             image_name=mix.image.name if mix.image is not None else None,
+        )
+
+    @staticmethod
+    def _output_state(
+        device: OutputDevice,
+        output: Output,
+        output_count: int,
+    ) -> OutputState:
+        device_name = device.name or device.id
+        output_name = output.name or output.id
+        name = device_name if output_count == 1 else f"{device_name} — {output_name}"
+        return OutputState(
+            device_id=device.id,
+            output_id=output.id,
+            name=name,
+            level=max(0.0, min(1.0, float(output.level))),
+            is_muted=bool(output.is_muted),
         )
 
     @staticmethod
@@ -957,3 +1235,21 @@ class WaveLinkService(WaveLinkPort):
                 listener(mix_id, level)
             except Exception:
                 logger.exception("Wave Link mix meter listener failed")
+
+    def _notify_output_listeners(self, outputs: tuple[OutputState, ...]) -> None:
+        with self._state_lock:
+            listeners = tuple(self._output_listeners)
+        for listener in listeners:
+            try:
+                listener(outputs)
+            except Exception:
+                logger.exception("Wave Link output listener failed")
+
+    def _notify_output_meter_listeners(self, output_id: str, level: float) -> None:
+        with self._state_lock:
+            listeners = tuple(self._output_meter_listeners)
+        for listener in listeners:
+            try:
+                listener(output_id, level)
+            except Exception:
+                logger.exception("Wave Link output meter listener failed")

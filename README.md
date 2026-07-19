@@ -30,6 +30,14 @@ master-уровень поворотом и переключает mute нажа
 поддерживают совмещённый level meter/volume slider и варианты только с одной
 шкалой.
 
+Действие **Output Level** управляет громкостью физического звукового выхода,
+который Wave Link показывает в списке output devices. В Property Inspector
+выход выбирается единым списком **Device**; устройства с несколькими
+регулируемыми выходами разворачиваются в отдельные пункты. Для кнопки доступны
+режимы **Mute**, **Set** с плавным переходом и **Adjust** со статическим или
+динамическим значением. Энкодер и Touch Bar используют те же варианты level
+meter/volume slider, что и Channel Level с Mix Level.
+
 ## Архитектура
 
 Плагин собран как модульный монолит с явными границами:
@@ -39,11 +47,12 @@ master-уровень поворотом и переключает mute нажа
   actions, полный runtime плагина и общий CLI-runner согласно разделам
   [Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
   [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
-- `contracts.py` содержит контракты сервиса Wave Link и общие модели каналов и миксов;
+- `contracts.py` содержит контракты сервиса Wave Link и общие модели каналов,
+  миксов и физических выходов;
 - `plugin.py` только связывает универсальный runtime с сервисом Wave Link;
 - `actions/` содержит сценарии конкретных действий;
-- `wave_link.py` изолирует `wavelink-adapter`, фоновый event loop и состояние каналов и
-  миксов.
+- `wave_link.py` изолирует `wavelink-adapter`, фоновый event loop и состояние каналов,
+  миксов и физических выходов.
 
 Конкретные адаптеры создаются только в `bootstrap.py`. Actions получают узкие
 зависимости через `ActionDependencies` и не зависят от класса `Plugin`.
