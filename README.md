@@ -163,9 +163,9 @@ Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
 ## Просмотр обмена в реальном времени
 
 Для входящих и исходящих сообщений между Stream Dock и плагином в
-`logs/plugin.log` записываются направление, тип события, context и полное
-содержимое payload. Плагин явно включает диагностический logger SDK на уровне
-`DEBUG`; сам `mirabox-stream-dock-sdk` по умолчанию отключает логирование.
+`logs/plugin.log` записываются диагностические сообщения и метаданные протокола.
+Журнал ограничен по размеру и ротируется автоматически. Полное содержимое
+payload по умолчанию не записывается.
 При запуске из исходников следить за обменом можно в PowerShell:
 
 ```powershell
@@ -182,11 +182,11 @@ Get-Content "$env:APPDATA\HotSpot\StreamDock\plugins\com.nekit678.wave-link.sdPl
 `Plugin -> Stream Dock`.
 
 Payload может содержать токены, настройки и другие чувствительные данные.
-Чтобы временно вернуть безопасное логирование только метаданных, задайте `0`
-перед запуском плагина или Stream Dock из того же окна PowerShell:
+Чтобы временно включить полное диагностическое логирование, задайте `1` перед
+запуском плагина или Stream Dock из того же окна PowerShell:
 
 ```powershell
-$env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD = "0"
+$env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD = "1"
 # Запустите плагин или Stream Dock из этого окна и воспроизведите проблему.
 Remove-Item Env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD
 ```

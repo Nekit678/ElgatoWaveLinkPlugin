@@ -107,10 +107,12 @@ class FakeWaveLinkClient:
         self.output_mute_calls: list[tuple[str, str, bool]] = []
         self.output_level_calls: list[tuple[str, str, float]] = []
         self.meter_subscription_calls: list[tuple[str, str, bool, str | None]] = []
+        self.meter_subscription_condition = threading.Condition()
         self.connect_calls = 0
         self.get_channels_calls = 0
         self.get_mixes_calls = 0
         self.get_output_devices_calls = 0
+        self.get_output_devices_failures = 0
         self.close_calls = 0
 
     def on_typed(self, method: str, handler: Any) -> None:
@@ -141,6 +143,9 @@ class FakeWaveLinkClient:
 
     async def get_output_devices(self) -> OutputDevices:
         self.get_output_devices_calls += 1
+        if self.get_output_devices_failures:
+            self.get_output_devices_failures -= 1
+            raise RuntimeError("outputs unavailable")
         return OutputDevices(
             main_output=MainOutput(output_device_id="nvidia", output_id="hdmi"),
             output_devices=self.output_devices,
@@ -218,7 +223,16 @@ class FakeWaveLinkClient:
         *,
         sub_id: str | None = None,
     ) -> None:
-        self.meter_subscription_calls.append((meter_type, target_id, enabled, sub_id))
+        with self.meter_subscription_condition:
+            self.meter_subscription_calls.append((meter_type, target_id, enabled, sub_id))
+            self.meter_subscription_condition.notify_all()
+
+    def wait_for_meter_subscription_count(self, count: int, timeout: float = 1.0) -> bool:
+        with self.meter_subscription_condition:
+            return self.meter_subscription_condition.wait_for(
+                lambda: len(self.meter_subscription_calls) >= count,
+                timeout=timeout,
+            )
 
 
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -233,6 +247,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.client.state = ConnectionState.CONNECTED
         self.service._client = self.client  # type: ignore[assignment]
         self.service._connection_snapshot_ready = True
+        self.service._output_snapshot_ready = True
         self.service._control_locks = {}
         self.service._fade_tasks = {}
 
@@ -445,6 +460,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_output_refresh_failure_does_not_block_channel_connection(self) -> None:
         refresh_channels = AsyncMock()
         refresh_outputs = AsyncMock(side_effect=RuntimeError("outputs unavailable"))
+        self.service._output_snapshot_ready = False
 
         with (
             patch.object(self.service, "_refresh_channels_from", refresh_channels),
@@ -455,6 +471,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         refresh_channels.assert_awaited_once_with(self.client)
         refresh_outputs.assert_awaited_once_with(self.client)
+        self.assertFalse(self.service._output_snapshot_ready)
         self.assertTrue(any("outputs unavailable" in message for message in logs.output))
 
     async def test_set_channel_mix_level_publishes_exact_level(self) -> None:
@@ -549,6 +566,7 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_output_events_replace_and_merge_physical_output_state(self) -> None:
         snapshots: list[tuple[OutputState, ...]] = []
         self.service.add_output_listener(snapshots.append)
+        self.service.add_output_meter_listener(lambda _output_id, _level: None)
 
         await self.service._on_output_devices_changed(
             OutputDevices(
@@ -598,6 +616,9 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_refresh_subscribes_to_each_channel_and_mix_meter_once(self) -> None:
+        self.service.add_channel_meter_listener(lambda _channel_id, _mix_id, _level: None)
+        self.service.add_mix_meter_listener(lambda _mix_id, _level: None)
+
         await self.service._refresh_channels()
         await self.service._refresh_channels()
 
@@ -615,6 +636,9 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_collection_events_subscribe_new_channel_and_mix_meters(self) -> None:
+        self.service.add_channel_meter_listener(lambda _channel_id, _mix_id, _level: None)
+        self.service.add_mix_meter_listener(lambda _mix_id, _level: None)
+
         await self.service._refresh_channels()
         self.client.meter_subscription_calls.clear()
         channels = [
@@ -645,6 +669,8 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_refresh_outputs_filters_uncontrolled_items_and_subscribes_once(self) -> None:
+        self.service.add_output_meter_listener(lambda _output_id, _level: None)
+
         first = await self.service._refresh_outputs()
         second = await self.service._refresh_outputs()
 
@@ -659,6 +685,52 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ("output", "hdmi", True, None),
                 ("output", "headphones", True, None),
                 ("output", "line-out", True, None),
+            ],
+        )
+
+    async def test_refresh_does_not_subscribe_to_meters_without_listeners(self) -> None:
+        await self.service._refresh_channels()
+        await self.service._refresh_outputs()
+
+        self.assertEqual(self.client.meter_subscription_calls, [])
+
+    async def test_last_meter_listener_removal_unsubscribes_from_all_meters(self) -> None:
+        def channel_listener(_channel_id: str, _mix_id: str | None, _level: float) -> None:
+            pass
+
+        def mix_listener(_mix_id: str, _level: float) -> None:
+            pass
+
+        def output_listener(_output_id: str, _level: float) -> None:
+            pass
+
+        self.service.add_channel_meter_listener(channel_listener)
+        self.service.add_mix_meter_listener(mix_listener)
+        self.service.add_output_meter_listener(output_listener)
+        await self.service._refresh_channels()
+        await self.service._refresh_outputs()
+        self.client.meter_subscription_calls.clear()
+
+        self.service.remove_channel_meter_listener(channel_listener)
+        self.service.remove_mix_meter_listener(mix_listener)
+        self.service.remove_output_meter_listener(output_listener)
+        await self.service._sync_current_meter_subscriptions("channel")
+        await self.service._sync_current_meter_subscriptions("mix")
+        await self.service._sync_current_meter_subscriptions("output")
+
+        self.assertEqual(
+            self.client.meter_subscription_calls,
+            [
+                ("channel", "microphone", False, None),
+                ("channel", "microphone", False, "monitor"),
+                ("channel", "microphone", False, "stream"),
+                ("channel", "music", False, None),
+                ("channel", "music", False, "stream"),
+                ("mix", "monitor", False, None),
+                ("mix", "stream", False, None),
+                ("output", "hdmi", False, None),
+                ("output", "headphones", False, None),
+                ("output", "line-out", False, None),
             ],
         )
 
@@ -764,10 +836,14 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
         service.add_channel_listener(observe_channels)
         service.add_mix_listener(observe_mixes)
         service.add_output_listener(observe_outputs)
+        service.add_channel_meter_listener(lambda _channel_id, _mix_id, _level: None)
+        service.add_mix_meter_listener(lambda _mix_id, _level: None)
+        service.add_output_meter_listener(lambda _output_id, _level: None)
 
         service.start()
         try:
             self.assertTrue(initial_snapshot_ready.wait(timeout=1.0))
+            self.assertTrue(client.wait_for_meter_subscription_count(10))
 
             client.channels[0].level = 0.25
             client.mixes[0].level = 0.2
@@ -777,12 +853,34 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
             self.assertTrue(channel_snapshot_updated.wait(timeout=1.0))
             self.assertTrue(mix_snapshot_updated.wait(timeout=1.0))
             self.assertTrue(output_snapshot_updated.wait(timeout=1.0))
+            self.assertTrue(client.wait_for_meter_subscription_count(20))
         finally:
             service.stop()
 
         self.assertGreaterEqual(client.connect_calls, 2)
         self.assertGreaterEqual(client.get_channels_calls, 2)
         self.assertGreaterEqual(client.get_mixes_calls, 2)
+        self.assertGreaterEqual(client.get_output_devices_calls, 2)
+
+    def test_background_service_retries_transient_output_refresh_failure(self) -> None:
+        client = FakeWaveLinkClient()
+        client.get_output_devices_failures = 1
+        service = WaveLinkService(
+            client_factory=lambda: client,  # type: ignore[arg-type]
+            retry_delay=0.01,
+        )
+        output_snapshot_ready = threading.Event()
+        service.add_output_listener(
+            lambda outputs: output_snapshot_ready.set() if outputs else None
+        )
+
+        service.start()
+        try:
+            self.assertTrue(output_snapshot_ready.wait(timeout=1.0))
+        finally:
+            service.stop()
+
+        self.assertEqual(client.connect_calls, 1)
         self.assertGreaterEqual(client.get_output_devices_calls, 2)
 
     def test_background_service_connects_refreshes_and_closes(self) -> None:
@@ -811,22 +909,46 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
             ),
         )
         self.assertEqual(channels[0].level, 0.8)
-        self.assertEqual(
-            client.meter_subscription_calls,
-            [
-                ("channel", "microphone", True, None),
-                ("channel", "microphone", True, "monitor"),
-                ("channel", "microphone", True, "stream"),
-                ("channel", "music", True, None),
-                ("channel", "music", True, "stream"),
-                ("mix", "monitor", True, None),
-                ("mix", "stream", True, None),
-                ("output", "hdmi", True, None),
-                ("output", "headphones", True, None),
-                ("output", "line-out", True, None),
-            ],
-        )
+        self.assertEqual(client.meter_subscription_calls, [])
         self.assertEqual(client.close_calls, 1)
+
+    def test_meter_listener_lifecycle_controls_background_subscriptions(self) -> None:
+        client = FakeWaveLinkClient()
+        service = WaveLinkService(
+            client_factory=lambda: client,  # type: ignore[arg-type]
+            retry_delay=0.01,
+        )
+
+        def channel_listener(_channel_id: str, _mix_id: str | None, _level: float) -> None:
+            pass
+
+        def mix_listener(_mix_id: str, _level: float) -> None:
+            pass
+
+        def output_listener(_output_id: str, _level: float) -> None:
+            pass
+
+        service.start()
+        try:
+            service.refresh_outputs().result(timeout=1.0)
+            self.assertEqual(client.meter_subscription_calls, [])
+
+            service.add_channel_meter_listener(channel_listener)
+            service.add_mix_meter_listener(mix_listener)
+            service.add_output_meter_listener(output_listener)
+            self.assertTrue(client.wait_for_meter_subscription_count(10))
+
+            service.remove_channel_meter_listener(channel_listener)
+            service.remove_mix_meter_listener(mix_listener)
+            service.remove_output_meter_listener(output_listener)
+            self.assertTrue(client.wait_for_meter_subscription_count(20))
+        finally:
+            service.stop()
+
+        enabled_calls = [call for call in client.meter_subscription_calls if call[2]]
+        disabled_calls = [call for call in client.meter_subscription_calls if not call[2]]
+        self.assertEqual(len(enabled_calls), 10)
+        self.assertEqual(len(disabled_calls), 10)
 
 
 if __name__ == "__main__":

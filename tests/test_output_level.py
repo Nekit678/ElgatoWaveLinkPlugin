@@ -281,6 +281,27 @@ class OutputLevelActionTests(unittest.TestCase):
         self.assertIn('data-output-icon="speaker"', rendered)
         self.assertIn(action._on_outputs_changed, self.wave_link.listeners)
 
+    def test_partial_output_selection_is_completed_and_persisted(self) -> None:
+        for settings, expected_ids in (
+            ({"outputDeviceId": "interface"}, ("interface", "headphones")),
+            ({"outputId": "headphones"}, ("interface", "headphones")),
+            ({"outputDeviceId": "missing"}, ("nvidia", "hdmi")),
+        ):
+            with self.subTest(settings=settings):
+                previous_settings_messages = len(self.messages("setSettings"))
+                action = self.create_action(settings)
+
+                action.on_will_appear(self.will_appear_event())
+
+                self.assertEqual(
+                    (action.settings.device_id, action.settings.output_id),
+                    expected_ids,
+                )
+                self.assertEqual(
+                    len(self.messages("setSettings")),
+                    previous_settings_messages + 1,
+                )
+
     def test_unavailable_saved_output_is_preserved_until_it_returns(self) -> None:
         action = self.create_action(
             {

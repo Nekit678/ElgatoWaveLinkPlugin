@@ -123,7 +123,7 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
     def _resolve_selection(self, outputs: tuple[OutputState, ...]) -> OutputState | None:
         if not outputs:
             return None
-        if self.settings.device_id is not None or self.settings.output_id is not None:
+        if self.settings.device_id is not None and self.settings.output_id is not None:
             return next(
                 (
                     item
@@ -134,7 +134,21 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
                 None,
             )
 
-        output = outputs[0]
+        output = next(
+            (
+                item
+                for item in outputs
+                if (
+                    self.settings.device_id is not None
+                    and item.device_id == self.settings.device_id
+                )
+                or (
+                    self.settings.output_id is not None
+                    and item.output_id == self.settings.output_id
+                )
+            ),
+            outputs[0],
+        )
         self.set_settings(
             replace(
                 self.settings,

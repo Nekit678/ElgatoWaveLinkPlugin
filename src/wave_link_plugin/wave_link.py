@@ -36,6 +36,7 @@ from .contracts import (
     OutputState,
     WaveLinkPort,
 )
+from .meter_subscriptions import MeterKind, MeterSubscriptionManager
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ class WaveLinkService(WaveLinkPort):
         self._connection_task: asyncio.Task[None] | None = None
         self._connection_lock: asyncio.Lock | None = None
         self._connection_snapshot_ready = False
+        self._output_snapshot_ready = False
         self._operation_tasks: set[asyncio.Task[Any]] = set()
         self._control_locks: dict[_ControlTarget, asyncio.Lock] | None = None
         self._fade_tasks: dict[_ControlTarget, asyncio.Task[Any]] | None = None
@@ -96,9 +98,7 @@ class WaveLinkService(WaveLinkPort):
         self._mix_meter_listeners: set[MixMeterListener] = set()
         self._output_listeners: set[OutputListener] = set()
         self._output_meter_listeners: set[OutputMeterListener] = set()
-        self._subscribed_channel_meters: set[tuple[str, str | None]] = set()
-        self._subscribed_mix_meters: set[str] = set()
-        self._subscribed_output_meters: set[str] = set()
+        self._meter_subscriptions = MeterSubscriptionManager()
 
     @property
     def channels(self) -> tuple[ChannelState, ...]:
@@ -163,6 +163,7 @@ class WaveLinkService(WaveLinkPort):
             self._client = None
             self._connection_lock = None
             self._connection_snapshot_ready = False
+            self._output_snapshot_ready = False
             self._control_locks = None
             self._fade_tasks = None
         self._loop_ready.clear()
@@ -183,12 +184,21 @@ class WaveLinkService(WaveLinkPort):
     def add_channel_meter_listener(self, listener: ChannelMeterListener) -> None:
         """Subscribe to normalized real-time channel level-meter samples."""
         with self._state_lock:
+            should_sync = not self._meter_listeners
             self._meter_listeners.add(listener)
+            self._meter_subscriptions.set_active("channel", True)
+        if should_sync:
+            self._schedule_meter_subscription_sync("channel")
 
     def remove_channel_meter_listener(self, listener: ChannelMeterListener) -> None:
         """Remove a previously registered level-meter listener."""
         with self._state_lock:
+            listener_was_registered = listener in self._meter_listeners
             self._meter_listeners.discard(listener)
+            should_sync = listener_was_registered and not self._meter_listeners
+            self._meter_subscriptions.set_active("channel", bool(self._meter_listeners))
+        if should_sync:
+            self._schedule_meter_subscription_sync("channel")
 
     def add_mix_listener(self, listener: MixListener) -> None:
         """Subscribe to complete mix snapshots."""
@@ -206,12 +216,21 @@ class WaveLinkService(WaveLinkPort):
     def add_mix_meter_listener(self, listener: MixMeterListener) -> None:
         """Subscribe to normalized real-time mix level-meter samples."""
         with self._state_lock:
+            should_sync = not self._mix_meter_listeners
             self._mix_meter_listeners.add(listener)
+            self._meter_subscriptions.set_active("mix", True)
+        if should_sync:
+            self._schedule_meter_subscription_sync("mix")
 
     def remove_mix_meter_listener(self, listener: MixMeterListener) -> None:
         """Remove a previously registered mix level-meter listener."""
         with self._state_lock:
+            listener_was_registered = listener in self._mix_meter_listeners
             self._mix_meter_listeners.discard(listener)
+            should_sync = listener_was_registered and not self._mix_meter_listeners
+            self._meter_subscriptions.set_active("mix", bool(self._mix_meter_listeners))
+        if should_sync:
+            self._schedule_meter_subscription_sync("mix")
 
     def add_output_listener(self, listener: OutputListener) -> None:
         """Subscribe to complete physical-output snapshots."""
@@ -229,12 +248,27 @@ class WaveLinkService(WaveLinkPort):
     def add_output_meter_listener(self, listener: OutputMeterListener) -> None:
         """Subscribe to normalized real-time physical-output meter samples."""
         with self._state_lock:
+            should_sync = not self._output_meter_listeners
             self._output_meter_listeners.add(listener)
+            self._meter_subscriptions.set_active("output", True)
+        if should_sync:
+            self._schedule_meter_subscription_sync("output")
 
     def remove_output_meter_listener(self, listener: OutputMeterListener) -> None:
         """Remove a previously registered physical-output meter listener."""
         with self._state_lock:
+            listener_was_registered = listener in self._output_meter_listeners
             self._output_meter_listeners.discard(listener)
+            should_sync = listener_was_registered and not self._output_meter_listeners
+            self._meter_subscriptions.set_active("output", bool(self._output_meter_listeners))
+        if should_sync:
+            self._schedule_meter_subscription_sync("output")
+
+    def _schedule_meter_subscription_sync(self, meter_kind: MeterKind) -> None:
+        with self._state_lock:
+            loop = self._loop
+        if loop is not None and loop.is_running():
+            self._submit(self._sync_current_meter_subscriptions(meter_kind))
 
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         """Fetch the current Wave Link channel list."""
@@ -397,6 +431,7 @@ class WaveLinkService(WaveLinkPort):
             self._client = client
             self._connection_lock = asyncio.Lock()
             self._connection_snapshot_ready = False
+            self._output_snapshot_ready = False
             self._control_locks = {}
             self._fade_tasks = {}
         self._connection_task = loop.create_task(
@@ -425,6 +460,11 @@ class WaveLinkService(WaveLinkPort):
                     not self._stop_requested.is_set() and client.state is ConnectionState.CONNECTED
                 ):
                     await asyncio.sleep(self._retry_delay)
+                    if (
+                        client.state is ConnectionState.CONNECTED
+                        and not self._output_snapshot_ready
+                    ):
+                        await self._try_refresh_outputs(client)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -447,6 +487,8 @@ class WaveLinkService(WaveLinkPort):
         async with connection_lock:
             if client.state is not ConnectionState.CONNECTED:
                 self._connection_snapshot_ready = False
+                self._output_snapshot_ready = False
+                self._meter_subscriptions.reset_session()
                 await client.connect()
             if not self._connection_snapshot_ready:
                 await self._refresh_connection_snapshot(client)
@@ -455,6 +497,9 @@ class WaveLinkService(WaveLinkPort):
 
     async def _refresh_connection_snapshot(self, client: WaveLinkClient) -> None:
         await self._refresh_channels_from(client)
+        await self._try_refresh_outputs(client)
+
+    async def _try_refresh_outputs(self, client: WaveLinkClient) -> None:
         try:
             await self._refresh_outputs_from(client)
         except asyncio.CancelledError:
@@ -473,14 +518,14 @@ class WaveLinkService(WaveLinkPort):
         mixes = await client.get_mixes()
         channels = await client.get_channels()
         states = self._replace_snapshot(channels, mixes)
-        await self._sync_channel_meter_subscriptions(client, states)
-        await self._sync_mix_meter_subscriptions(client, self.mixes)
+        await self._meter_subscriptions.sync_channels(client, states)
+        await self._meter_subscriptions.sync_mixes(client, self.mixes)
         return states
 
     async def _refresh_mixes(self) -> tuple[MixState, ...]:
         client = await self._ensure_connected()
         mixes = self._replace_mixes(await client.get_mixes())
-        await self._sync_mix_meter_subscriptions(client, mixes)
+        await self._meter_subscriptions.sync_mixes(client, mixes)
         return mixes
 
     async def _refresh_outputs(self) -> tuple[OutputState, ...]:
@@ -493,8 +538,20 @@ class WaveLinkService(WaveLinkPort):
     ) -> tuple[OutputState, ...]:
         output_devices = await client.get_output_devices()
         outputs = self._replace_outputs(output_devices.output_devices)
-        await self._sync_output_meter_subscriptions(client, outputs)
+        await self._meter_subscriptions.sync_outputs(client, outputs)
+        self._output_snapshot_ready = True
         return outputs
+
+    async def _sync_current_meter_subscriptions(self, meter_kind: MeterKind) -> None:
+        client = self._client
+        if client is None or client.state is not ConnectionState.CONNECTED:
+            return
+        if meter_kind == "channel":
+            await self._meter_subscriptions.sync_channels(client, self.channels)
+        elif meter_kind == "mix":
+            await self._meter_subscriptions.sync_mixes(client, self.mixes)
+        else:
+            await self._meter_subscriptions.sync_outputs(client, self.outputs)
 
     @asynccontextmanager
     async def _control_operation(
@@ -840,17 +897,14 @@ class WaveLinkService(WaveLinkPort):
             client.off_typed("outputDeviceChanged", self._on_output_device_changed)
             client.off_typed("levelMeterChanged", self._on_level_meter_changed)
             await client.close()
-        with self._state_lock:
-            self._subscribed_channel_meters.clear()
-            self._subscribed_mix_meters.clear()
-            self._subscribed_output_meters.clear()
+        self._meter_subscriptions.reset_session()
 
     async def _on_channels_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Channel):
             channels = self._replace_channels(event)
             client = self._client
             if client is not None:
-                await self._sync_channel_meter_subscriptions(client, channels)
+                await self._meter_subscriptions.sync_channels(client, channels)
 
     def _on_channel_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, Channel):
@@ -864,7 +918,7 @@ class WaveLinkService(WaveLinkPort):
             mixes = self._replace_mixes(event)
             client = self._client
             if client is not None:
-                await self._sync_mix_meter_subscriptions(client, mixes)
+                await self._meter_subscriptions.sync_mixes(client, mixes)
 
     def _on_mix_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, Mix):
@@ -878,9 +932,10 @@ class WaveLinkService(WaveLinkPort):
         if not isinstance(event, OutputDevices):
             return
         outputs = self._replace_outputs(event.output_devices)
+        self._output_snapshot_ready = True
         client = self._client
         if client is not None:
-            await self._sync_output_meter_subscriptions(client, outputs)
+            await self._meter_subscriptions.sync_outputs(client, outputs)
 
     def _on_output_device_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, OutputDevice):
@@ -888,6 +943,7 @@ class WaveLinkService(WaveLinkPort):
         client = self._client
         if client is not None:
             self._replace_outputs(list(client.output_devices))
+            self._output_snapshot_ready = True
 
     def _on_level_meter_changed(self, event: WaveLinkEvent) -> None:
         if not isinstance(event, LevelMeterChanged):
@@ -920,135 +976,6 @@ class WaveLinkService(WaveLinkPort):
             if sample is not None and isfinite(sample)
         )
         return max(0.0, min(1.0, max(samples, default=0.0)))
-
-    async def _sync_channel_meter_subscriptions(
-        self,
-        client: WaveLinkClient,
-        channels: tuple[ChannelState, ...],
-    ) -> None:
-        desired_meters = {
-            (channel.id, mix_id)
-            for channel in channels
-            for mix_id in (None, *(channel_mix.id for channel_mix in channel.mixes))
-        }
-        with self._state_lock:
-            subscribed_meters = set(self._subscribed_channel_meters)
-
-        def sort_key(meter: tuple[str, str | None]) -> tuple[str, str]:
-            return meter[0], meter[1] or ""
-
-        for channel_id, mix_id in sorted(
-            desired_meters - subscribed_meters,
-            key=sort_key,
-        ):
-            try:
-                await client.subscribe_level_meter(
-                    "channel",
-                    channel_id,
-                    sub_id=mix_id,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Cannot subscribe to Wave Link level meter for %s/%s: %s",
-                    channel_id,
-                    mix_id or "all",
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_channel_meters.add((channel_id, mix_id))
-
-        for channel_id, mix_id in sorted(
-            subscribed_meters - desired_meters,
-            key=sort_key,
-        ):
-            try:
-                await client.subscribe_level_meter(
-                    "channel",
-                    channel_id,
-                    False,
-                    sub_id=mix_id,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Cannot unsubscribe from Wave Link level meter for %s/%s: %s",
-                    channel_id,
-                    mix_id or "all",
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_channel_meters.discard((channel_id, mix_id))
-
-    async def _sync_mix_meter_subscriptions(
-        self,
-        client: WaveLinkClient,
-        mixes: tuple[MixState, ...],
-    ) -> None:
-        desired_meters = {mix.id for mix in mixes}
-        with self._state_lock:
-            subscribed_meters = set(self._subscribed_mix_meters)
-
-        for mix_id in sorted(desired_meters - subscribed_meters):
-            try:
-                await client.subscribe_level_meter("mix", mix_id)
-            except Exception as exc:
-                logger.warning(
-                    "Cannot subscribe to Wave Link level meter for mix %s: %s",
-                    mix_id,
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_mix_meters.add(mix_id)
-
-        for mix_id in sorted(subscribed_meters - desired_meters):
-            try:
-                await client.subscribe_level_meter("mix", mix_id, False)
-            except Exception as exc:
-                logger.warning(
-                    "Cannot unsubscribe from Wave Link level meter for mix %s: %s",
-                    mix_id,
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_mix_meters.discard(mix_id)
-
-    async def _sync_output_meter_subscriptions(
-        self,
-        client: WaveLinkClient,
-        outputs: tuple[OutputState, ...],
-    ) -> None:
-        desired_meters = {output.output_id for output in outputs}
-        with self._state_lock:
-            subscribed_meters = set(self._subscribed_output_meters)
-
-        for output_id in sorted(desired_meters - subscribed_meters):
-            try:
-                await client.subscribe_level_meter("output", output_id)
-            except Exception as exc:
-                logger.warning(
-                    "Cannot subscribe to Wave Link level meter for output %s: %s",
-                    output_id,
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_output_meters.add(output_id)
-
-        for output_id in sorted(subscribed_meters - desired_meters):
-            try:
-                await client.subscribe_level_meter("output", output_id, False)
-            except Exception as exc:
-                logger.warning(
-                    "Cannot unsubscribe from Wave Link level meter for output %s: %s",
-                    output_id,
-                    exc,
-                )
-            else:
-                with self._state_lock:
-                    self._subscribed_output_meters.discard(output_id)
 
     def _replace_snapshot(
         self,
