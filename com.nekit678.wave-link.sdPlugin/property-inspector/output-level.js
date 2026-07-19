@@ -63,9 +63,14 @@
       style.append(option);
     }
     const fallback = styles[0][0];
-    style.value = styles.some(([value]) => value === selectedStyle)
+    const resolvedStyle = styles.some(([value]) => value === selectedStyle)
       ? selectedStyle
       : fallback;
+    style.value = resolvedStyle;
+    if (resolvedStyle !== selectedStyle) {
+      settings = { ...settings, style: resolvedStyle };
+      client.setSettings(settings);
+    }
   }
 
   function renderSettings() {

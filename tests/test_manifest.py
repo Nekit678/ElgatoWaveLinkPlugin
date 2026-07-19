@@ -118,6 +118,17 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('"level-meter"', javascript)
         self.assertIn('"volume-slider"', javascript)
 
+    def test_property_inspectors_persist_controller_style_fallbacks(self) -> None:
+        inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
+
+        for filename in ("channel-control.js", "mix-level.js", "output-level.js"):
+            with self.subTest(filename=filename):
+                javascript = (inspector_directory / filename).read_text(encoding="utf-8")
+                self.assertIn("const resolvedStyle =", javascript)
+                self.assertIn("if (resolvedStyle !== selectedStyle)", javascript)
+                self.assertIn("settings = { ...settings, style: resolvedStyle };", javascript)
+                self.assertIn("client.setSettings(settings);", javascript)
+
     def test_property_inspector_uses_shared_mirabox_client(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
         html = (inspector_directory / "channel-control.html").read_text(encoding="utf-8")
