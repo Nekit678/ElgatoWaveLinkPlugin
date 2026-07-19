@@ -33,8 +33,22 @@ class ChannelState:
     level: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class MixState:
+    """A Wave Link mix's master level, mute state, and display metadata."""
+
+    id: str
+    name: str
+    level: float
+    is_muted: bool
+    image: str | None = None
+    image_name: str | None = None
+
+
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
 ChannelMeterListener = Callable[[str, str | None, float], None]
+MixListener = Callable[[tuple[MixState, ...]], None]
+MixMeterListener = Callable[[str, float], None]
 
 
 class WaveLinkPort(Protocol):
@@ -43,6 +57,10 @@ class WaveLinkPort(Protocol):
     @property
     @abstractmethod
     def channels(self) -> tuple[ChannelState, ...]: ...
+
+    @property
+    @abstractmethod
+    def mixes(self) -> tuple[MixState, ...]: ...
 
     @abstractmethod
     def start(self) -> None: ...
@@ -63,7 +81,40 @@ class WaveLinkPort(Protocol):
     def remove_channel_meter_listener(self, listener: ChannelMeterListener) -> None: ...
 
     @abstractmethod
+    def add_mix_listener(self, listener: MixListener) -> None: ...
+
+    @abstractmethod
+    def remove_mix_listener(self, listener: MixListener) -> None: ...
+
+    @abstractmethod
+    def add_mix_meter_listener(self, listener: MixMeterListener) -> None: ...
+
+    @abstractmethod
+    def remove_mix_meter_listener(self, listener: MixMeterListener) -> None: ...
+
+    @abstractmethod
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]: ...
+
+    @abstractmethod
+    def refresh_mixes(self) -> Future[tuple[MixState, ...]]: ...
+
+    @abstractmethod
+    def toggle_mix_mute(self, mix_id: str) -> Future[MixState]: ...
+
+    @abstractmethod
+    def set_mix_level(
+        self,
+        mix_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[MixState]: ...
+
+    @abstractmethod
+    def adjust_mix_level(
+        self,
+        mix_id: str,
+        adjustment: float,
+    ) -> Future[MixState]: ...
 
     @abstractmethod
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]: ...

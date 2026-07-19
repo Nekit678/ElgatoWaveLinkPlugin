@@ -71,6 +71,29 @@ class ManifestTests(unittest.TestCase):
         self.assertIn('"level-meter"', javascript)
         self.assertIn('"volume-slider"', javascript)
 
+    def test_mix_level_property_inspector_supports_all_controls(self) -> None:
+        inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
+        html = (inspector_directory / "mix-level.html").read_text(encoding="utf-8")
+        javascript = (inspector_directory / "mix-level.js").read_text(encoding="utf-8")
+
+        self.assertNotIn('id="channel"', html)
+        self.assertIn('id="mix"', html)
+        self.assertIn('value="mute"', html)
+        self.assertIn('value="set"', html)
+        self.assertIn('value="adjust"', html)
+        self.assertIn('id="set-level"', html)
+        self.assertIn('id="fading"', html)
+        self.assertIn('id="style"', html)
+        self.assertIn('mixSelect.addEventListener("change"', javascript)
+        self.assertIn("settings.mixId", javascript)
+        self.assertIn('controller === "Knob"', javascript)
+        self.assertIn('controller === "SecondaryScreen"', javascript)
+        self.assertIn('isTouchBar ? "SecondaryScreen" : controller', javascript)
+        self.assertIn('event: "getMixes"', javascript)
+        self.assertIn('"level-meter-and-volume-slider"', javascript)
+        self.assertIn('"level-meter"', javascript)
+        self.assertIn('"volume-slider"', javascript)
+
     def test_property_inspector_uses_shared_mirabox_client(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"
         html = (inspector_directory / "channel-control.html").read_text(encoding="utf-8")
@@ -97,6 +120,18 @@ class ManifestTests(unittest.TestCase):
 
         self.assertEqual(action["Name"], "Channel Level")
         self.assertEqual(action["Icon"], "assets/channel-level.svg")
+        self.assertEqual(len(action["States"]), 2)
+        self.assertEqual(action["Controllers"], ["Keypad", "Knob", "SecondaryScreen"])
+
+    def test_mix_level_has_unmuted_and_muted_states(self) -> None:
+        action = next(
+            action
+            for action in self.manifest["Actions"]
+            if action["UUID"] == f"{PLUGIN_ID}.mix-level"
+        )
+
+        self.assertEqual(action["Name"], "Mix Level")
+        self.assertEqual(action["Icon"], "assets/mix-level.svg")
         self.assertEqual(len(action["States"]), 2)
         self.assertEqual(action["Controllers"], ["Keypad", "Knob", "SecondaryScreen"])
 

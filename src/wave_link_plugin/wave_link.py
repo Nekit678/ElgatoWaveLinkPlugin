@@ -24,6 +24,9 @@ from .contracts import (
     ChannelMeterListener,
     ChannelMixState,
     ChannelState,
+    MixListener,
+    MixMeterListener,
+    MixState,
     WaveLinkPort,
 )
 
@@ -72,13 +75,22 @@ class WaveLinkService(WaveLinkPort):
         self._mixes: dict[str, Mix] = {}
         self._listeners: set[ChannelListener] = set()
         self._meter_listeners: set[ChannelMeterListener] = set()
+        self._mix_listeners: set[MixListener] = set()
+        self._mix_meter_listeners: set[MixMeterListener] = set()
         self._subscribed_channel_meters: set[tuple[str, str | None]] = set()
+        self._subscribed_mix_meters: set[str] = set()
 
     @property
     def channels(self) -> tuple[ChannelState, ...]:
         """Return the latest thread-safe channel snapshot."""
         with self._state_lock:
             return tuple(self._channels.values())
+
+    @property
+    def mixes(self) -> tuple[MixState, ...]:
+        """Return the latest thread-safe mix snapshot."""
+        with self._state_lock:
+            return tuple(self._mix_state(mix) for mix in self._mixes.values())
 
     def start(self) -> None:
         """Start the Wave Link event loop without blocking Stream Dock."""
@@ -148,9 +160,60 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._meter_listeners.discard(listener)
 
+    def add_mix_listener(self, listener: MixListener) -> None:
+        """Subscribe to complete mix snapshots."""
+        with self._state_lock:
+            self._mix_listeners.add(listener)
+            mixes = tuple(self._mix_state(mix) for mix in self._mixes.values())
+        if mixes:
+            listener(mixes)
+
+    def remove_mix_listener(self, listener: MixListener) -> None:
+        """Remove a previously registered mix listener."""
+        with self._state_lock:
+            self._mix_listeners.discard(listener)
+
+    def add_mix_meter_listener(self, listener: MixMeterListener) -> None:
+        """Subscribe to normalized real-time mix level-meter samples."""
+        with self._state_lock:
+            self._mix_meter_listeners.add(listener)
+
+    def remove_mix_meter_listener(self, listener: MixMeterListener) -> None:
+        """Remove a previously registered mix level-meter listener."""
+        with self._state_lock:
+            self._mix_meter_listeners.discard(listener)
+
     def refresh_channels(self) -> Future[tuple[ChannelState, ...]]:
         """Fetch the current Wave Link channel list."""
         return self._submit(self._refresh_channels())
+
+    def refresh_mixes(self) -> Future[tuple[MixState, ...]]:
+        """Fetch the current Wave Link mix list."""
+        return self._submit(self._refresh_mixes())
+
+    def toggle_mix_mute(self, mix_id: str) -> Future[MixState]:
+        """Invert a mix's master mute state."""
+        return self._submit(self._toggle_mix_mute(mix_id))
+
+    def set_mix_level(
+        self,
+        mix_id: str,
+        level: float,
+        fade_seconds: float = 0.0,
+    ) -> Future[MixState]:
+        """Set a mix's master level, optionally fading to it."""
+        target_level = _number_in_range(level, "level", 0.0, 1.0)
+        fade_duration = _number_in_range(fade_seconds, "fade_seconds", 0.0, 5.0)
+        return self._submit(self._set_mix_level(mix_id, target_level, fade_duration))
+
+    def adjust_mix_level(
+        self,
+        mix_id: str,
+        adjustment: float,
+    ) -> Future[MixState]:
+        """Adjust a mix's master level by a relative amount."""
+        amount = _number_in_range(adjustment, "adjustment", -1.0, 1.0)
+        return self._submit(self._adjust_mix_level(mix_id, amount))
 
     def toggle_channel_mute(self, channel_id: str) -> Future[ChannelState]:
         """Invert a channel's global mute state."""
@@ -290,7 +353,77 @@ class WaveLinkService(WaveLinkPort):
         channels = await client.get_channels()
         states = self._replace_snapshot(channels, mixes)
         await self._sync_channel_meter_subscriptions(client, states)
+        await self._sync_mix_meter_subscriptions(client, self.mixes)
         return states
+
+    async def _refresh_mixes(self) -> tuple[MixState, ...]:
+        client = await self._ensure_connected()
+        mixes = self._replace_mixes(await client.get_mixes())
+        await self._sync_mix_meter_subscriptions(client, mixes)
+        return mixes
+
+    async def _toggle_mix_mute(self, mix_id: str) -> MixState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_mix(mix_id)
+            state = replace(current, is_muted=not current.is_muted)
+            await client.set_mix_mute(mix_id, state.is_muted)
+            self._update_mix(state)
+            return state
+
+    async def _set_mix_level(
+        self,
+        mix_id: str,
+        level: float,
+        fade_seconds: float,
+    ) -> MixState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_mix(mix_id)
+            if fade_seconds == 0.0 or current.level == level:
+                await client.set_mix_level(mix_id, level)
+                state = replace(current, level=level)
+                self._update_mix(state)
+                return state
+
+            steps = max(1, ceil(fade_seconds / _FADE_INTERVAL_SECONDS))
+            interval = fade_seconds / steps
+            start_level = current.level
+            state = current
+            for step in range(1, steps + 1):
+                await asyncio.sleep(interval)
+                next_level = start_level + (level - start_level) * step / steps
+                await client.set_mix_level(mix_id, next_level)
+                state = replace(current, level=next_level)
+                self._update_mix(state)
+            return state
+
+    async def _adjust_mix_level(self, mix_id: str, adjustment: float) -> MixState:
+        toggle_lock = self._toggle_lock
+        if toggle_lock is None:
+            raise RuntimeError("Wave Link service is not initialized")
+
+        async with toggle_lock:
+            client, current = await self._current_mix(mix_id)
+            level = max(0.0, min(1.0, current.level + adjustment))
+            await client.set_mix_level(mix_id, level)
+            state = replace(current, level=level)
+            self._update_mix(state)
+            return state
+
+    async def _current_mix(self, mix_id: str) -> tuple[WaveLinkClient, MixState]:
+        client = await self._ensure_connected()
+        mixes = self._replace_mixes(await client.get_mixes())
+        mix = next((item for item in mixes if item.id == mix_id), None)
+        if mix is None:
+            raise LookupError(f"Wave Link mix not found: {mix_id}")
+        return client, mix
 
     async def _toggle_channel_mute(self, channel_id: str) -> ChannelState:
         toggle_lock = self._toggle_lock
@@ -497,6 +630,7 @@ class WaveLinkService(WaveLinkPort):
             await client.close()
         with self._state_lock:
             self._subscribed_channel_meters.clear()
+            self._subscribed_mix_meters.clear()
 
     def _on_channels_changed(self, event: WaveLinkEvent) -> None:
         if _is_list_of(event, Channel):
@@ -525,20 +659,28 @@ class WaveLinkService(WaveLinkPort):
         if not isinstance(event, LevelMeterChanged):
             return
         for meter in event.channels or ():
-            samples = (
-                sample
-                for sample in (
-                    meter.level_left_percentage,
-                    meter.level_right_percentage,
-                )
-                if sample is not None and isfinite(sample)
-            )
-            level = max(samples, default=0.0)
             self._notify_meter_listeners(
                 meter.id,
                 meter.sub_id,
-                max(0.0, min(1.0, level)),
+                self._normalized_meter_level(meter),
             )
+        for meter in event.mixes or ():
+            self._notify_mix_meter_listeners(
+                meter.id,
+                self._normalized_meter_level(meter),
+            )
+
+    @staticmethod
+    def _normalized_meter_level(meter: Any) -> float:
+        samples = (
+            sample
+            for sample in (
+                meter.level_left_percentage,
+                meter.level_right_percentage,
+            )
+            if sample is not None and isfinite(sample)
+        )
+        return max(0.0, min(1.0, max(samples, default=0.0)))
 
     async def _sync_channel_meter_subscriptions(
         self,
@@ -599,6 +741,41 @@ class WaveLinkService(WaveLinkPort):
                 with self._state_lock:
                     self._subscribed_channel_meters.discard((channel_id, mix_id))
 
+    async def _sync_mix_meter_subscriptions(
+        self,
+        client: WaveLinkClient,
+        mixes: tuple[MixState, ...],
+    ) -> None:
+        desired_meters = {mix.id for mix in mixes}
+        with self._state_lock:
+            subscribed_meters = set(self._subscribed_mix_meters)
+
+        for mix_id in sorted(desired_meters - subscribed_meters):
+            try:
+                await client.subscribe_level_meter("mix", mix_id)
+            except Exception as exc:
+                logger.warning(
+                    "Cannot subscribe to Wave Link level meter for mix %s: %s",
+                    mix_id,
+                    exc,
+                )
+            else:
+                with self._state_lock:
+                    self._subscribed_mix_meters.add(mix_id)
+
+        for mix_id in sorted(subscribed_meters - desired_meters):
+            try:
+                await client.subscribe_level_meter("mix", mix_id, False)
+            except Exception as exc:
+                logger.warning(
+                    "Cannot unsubscribe from Wave Link level meter for mix %s: %s",
+                    mix_id,
+                    exc,
+                )
+            else:
+                with self._state_lock:
+                    self._subscribed_mix_meters.discard(mix_id)
+
     def _replace_snapshot(
         self,
         channels: list[Channel],
@@ -609,6 +786,7 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._mixes = mix_map
             self._channels = {channel.id: channel for channel in states}
+        self._notify_mix_listeners(tuple(self._mix_state(mix) for mix in mixes))
         self._notify_listeners(states)
         return states
 
@@ -621,7 +799,7 @@ class WaveLinkService(WaveLinkPort):
         self._notify_listeners(states)
         return states
 
-    def _replace_mixes(self, mixes: list[Mix]) -> None:
+    def _replace_mixes(self, mixes: list[Mix]) -> tuple[MixState, ...]:
         mix_map = {mix.id: mix for mix in mixes}
         with self._state_lock:
             self._mixes = mix_map
@@ -636,7 +814,24 @@ class WaveLinkService(WaveLinkPort):
                 for channel in self._channels.values()
             )
             self._channels = {channel.id: channel for channel in channels}
+        states = tuple(self._mix_state(mix) for mix in mixes)
+        self._notify_mix_listeners(states)
         self._notify_listeners(channels)
+        return states
+
+    def _update_mix(self, mix: MixState) -> None:
+        with self._state_lock:
+            current = self._mixes.get(mix.id)
+            if current is None:
+                return
+            self._mixes[mix.id] = replace(
+                current,
+                name=mix.name,
+                level=mix.level,
+                is_muted=mix.is_muted,
+            )
+            mixes = tuple(self._mix_state(item) for item in self._mixes.values())
+        self._notify_mix_listeners(mixes)
 
     def _update_channel(self, channel: ChannelState) -> None:
         with self._state_lock:
@@ -696,6 +891,18 @@ class WaveLinkService(WaveLinkPort):
         )
 
     @staticmethod
+    def _mix_state(mix: Mix) -> MixState:
+        level = float(mix.level) if mix.level is not None else 0.0
+        return MixState(
+            id=mix.id,
+            name=mix.name or mix.id,
+            level=max(0.0, min(1.0, level)),
+            is_muted=bool(mix.is_muted),
+            image=mix.image.img_data if mix.image is not None else None,
+            image_name=mix.image.name if mix.image is not None else None,
+        )
+
+    @staticmethod
     def _with_mix_metadata(
         channel_mix: ChannelMixState,
         mixes: dict[str, Mix],
@@ -732,3 +939,21 @@ class WaveLinkService(WaveLinkPort):
                 listener(channel_id, mix_id, level)
             except Exception:
                 logger.exception("Wave Link channel meter listener failed")
+
+    def _notify_mix_listeners(self, mixes: tuple[MixState, ...]) -> None:
+        with self._state_lock:
+            listeners = tuple(self._mix_listeners)
+        for listener in listeners:
+            try:
+                listener(mixes)
+            except Exception:
+                logger.exception("Wave Link mix listener failed")
+
+    def _notify_mix_meter_listeners(self, mix_id: str, level: float) -> None:
+        with self._state_lock:
+            listeners = tuple(self._mix_meter_listeners)
+        for listener in listeners:
+            try:
+                listener(mix_id, level)
+            except Exception:
+                logger.exception("Wave Link mix meter listener failed")

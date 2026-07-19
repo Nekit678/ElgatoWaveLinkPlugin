@@ -15,7 +15,7 @@ from wavelink_adapter import (
     Mix,
 )
 
-from wave_link_plugin.contracts import ChannelMixState, ChannelState, WaveLinkPort
+from wave_link_plugin.contracts import ChannelMixState, ChannelState, MixState, WaveLinkPort
 from wave_link_plugin.wave_link import WaveLinkService
 
 MICROPHONE_IMAGE = (
@@ -51,15 +51,25 @@ class FakeWaveLinkClient:
             Mix(
                 id="monitor",
                 name="Monitor Mix",
+                level=0.7,
+                is_muted=False,
                 image=ImageInfo(img_data=MONITOR_IMAGE, name="headphones"),
             ),
-            Mix(id="stream", name="Stream Mix", image=ImageInfo(name="stream")),
+            Mix(
+                id="stream",
+                name="Stream Mix",
+                level=0.55,
+                is_muted=True,
+                image=ImageInfo(name="stream"),
+            ),
         ]
         self.handlers: dict[str, list[Any]] = {}
         self.mute_calls: list[tuple[str, bool]] = []
         self.level_calls: list[tuple[str, float]] = []
         self.mix_mute_calls: list[tuple[str, str, bool]] = []
         self.mix_level_calls: list[tuple[str, str, float]] = []
+        self.master_mix_mute_calls: list[tuple[str, bool]] = []
+        self.master_mix_level_calls: list[tuple[str, float]] = []
         self.meter_subscription_calls: list[tuple[str, str, bool, str | None]] = []
         self.close_calls = 0
 
@@ -117,6 +127,16 @@ class FakeWaveLinkClient:
         channel = next(channel for channel in self.channels if channel.id == channel_id)
         channel_mix = next(item for item in channel.mixes or () if item.identifier == mix_id)
         channel_mix.level = level
+
+    async def set_mix_mute(self, mix_id: str, muted: bool) -> None:
+        self.master_mix_mute_calls.append((mix_id, muted))
+        mix = next(mix for mix in self.mixes if mix.id == mix_id)
+        mix.is_muted = muted
+
+    async def set_mix_level(self, mix_id: str, level: float) -> None:
+        self.master_mix_level_calls.append((mix_id, level))
+        mix = next(mix for mix in self.mixes if mix.id == mix_id)
+        mix.level = level
 
     async def subscribe_level_meter(
         self,
@@ -206,6 +226,49 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(snapshots[-1][0].mixes[0], second)
 
+    async def test_toggle_mix_mute_uses_fresh_master_state_and_publishes_result(self) -> None:
+        snapshots: list[tuple[MixState, ...]] = []
+        self.service.add_mix_listener(snapshots.append)
+
+        first = await self.service._toggle_mix_mute("monitor")
+        second = await self.service._toggle_mix_mute("monitor")
+
+        self.assertTrue(first.is_muted)
+        self.assertFalse(second.is_muted)
+        self.assertEqual(first.name, "Monitor Mix")
+        self.assertEqual(first.level, 0.7)
+        self.assertEqual(first.image, MONITOR_IMAGE)
+        self.assertEqual(first.image_name, "headphones")
+        self.assertEqual(
+            self.client.master_mix_mute_calls,
+            [("monitor", True), ("monitor", False)],
+        )
+        self.assertEqual(snapshots[-1][0], second)
+
+    async def test_set_mix_level_fades_and_publishes_master_level(self) -> None:
+        snapshots: list[tuple[MixState, ...]] = []
+        self.service.add_mix_listener(snapshots.append)
+        sleep = AsyncMock()
+
+        with patch("wave_link_plugin.wave_link.asyncio.sleep", sleep):
+            state = await self.service._set_mix_level("monitor", 0.5, 0.2)
+
+        self.assertEqual(
+            self.client.master_mix_level_calls,
+            [("monitor", 0.6), ("monitor", 0.5)],
+        )
+        self.assertEqual(sleep.await_args_list, [call(0.1), call(0.1)])
+        self.assertEqual(state.level, 0.5)
+        self.assertEqual(snapshots[-1][0], state)
+
+    async def test_adjust_mix_level_uses_fresh_state_and_clamps_result(self) -> None:
+        self.client.mixes[0].level = 0.98
+
+        state = await self.service._adjust_mix_level("monitor", 0.1)
+
+        self.assertEqual(state.level, 1.0)
+        self.assertEqual(self.client.master_mix_level_calls, [("monitor", 1.0)])
+
     async def test_set_channel_mix_level_publishes_exact_level(self) -> None:
         snapshots: list[tuple[ChannelState, ...]] = []
         self.service.add_channel_listener(snapshots.append)
@@ -264,6 +327,12 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.client.mix_mute_calls, [])
 
+    async def test_unknown_mix_is_rejected_without_setter_call(self) -> None:
+        with self.assertRaisesRegex(LookupError, "missing"):
+            await self.service._toggle_mix_mute("missing")
+
+        self.assertEqual(self.client.master_mix_mute_calls, [])
+
     def test_mix_metadata_event_updates_nested_channel_state(self) -> None:
         self.service._replace_snapshot(self.client.channels, self.client.mixes)
 
@@ -277,6 +346,17 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([channel.id for channel in self.service.channels], ["microphone", "music"])
         self.assertEqual(self.service.channels[0].mixes[0].name, "Monitor Mix")
+        self.assertEqual(
+            self.service.mixes[0],
+            MixState(
+                id="monitor",
+                name="Monitor Mix",
+                level=0.7,
+                is_muted=False,
+                image=MONITOR_IMAGE,
+                image_name="headphones",
+            ),
+        )
 
     async def test_refresh_subscribes_to_each_channel_and_mix_meter_once(self) -> None:
         await self.service._refresh_channels()
@@ -290,6 +370,8 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ("channel", "microphone", True, "stream"),
                 ("channel", "music", True, None),
                 ("channel", "music", True, "stream"),
+                ("mix", "monitor", True, None),
+                ("mix", "stream", True, None),
             ],
         )
 
@@ -320,6 +402,25 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             samples,
             [("microphone", "monitor", 0.64), ("music", None, 1.0)],
         )
+
+    def test_level_meter_event_publishes_loudest_normalized_mix_sample(self) -> None:
+        samples: list[tuple[str, float]] = []
+        self.service.add_mix_meter_listener(lambda mix_id, level: samples.append((mix_id, level)))
+
+        self.service._on_level_meter_changed(
+            LevelMeterChanged(
+                mixes=[
+                    MeterEntry(
+                        id="monitor",
+                        level_left_percentage=0.42,
+                        level_right_percentage=0.73,
+                    ),
+                    MeterEntry(id="stream", level_left_percentage=-0.5),
+                ]
+            )
+        )
+
+        self.assertEqual(samples, [("monitor", 0.73), ("stream", 0.0)])
 
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
@@ -357,6 +458,8 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
                 ("channel", "microphone", True, "stream"),
                 ("channel", "music", True, None),
                 ("channel", "music", True, "stream"),
+                ("mix", "monitor", True, None),
+                ("mix", "stream", True, None),
             ],
         )
         self.assertEqual(client.close_calls, 1)

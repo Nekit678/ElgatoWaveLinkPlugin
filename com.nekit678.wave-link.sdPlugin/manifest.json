@@ -27,6 +27,34 @@
         "Knob",
         "SecondaryScreen"
       ]
+    },
+    {
+      "UUID": "com.nekit678.wave-link.mix-level",
+      "Icon": "assets/mix-level.svg",
+      "Name": "Mix Level",
+      "Tooltip": "Mute, set, or adjust a Wave Link mix master level",
+      "PropertyInspectorPath": "property-inspector/mix-level.html",
+      "state": 0,
+      "States": [
+        {
+          "Image": "assets/mix-unmuted.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "assets/mix-muted.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": true,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad",
+        "Knob",
+        "SecondaryScreen"
+      ]
     }
   ],
   "Version": "0.1.0",
