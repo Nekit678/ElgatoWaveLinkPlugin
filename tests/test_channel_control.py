@@ -15,6 +15,7 @@ from mirabox_sdk import (
     JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
+    PropertyInspectorDidDisappearEvent,
     PropertyInspectorMessage,
     SendToPluginEvent,
     StreamDockCommand,
@@ -443,6 +444,13 @@ class ChannelControlActionTests(unittest.TestCase):
     def test_all_mix_mute_controls_global_channel_state(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "all", "type": "mute"})
         action.on_will_appear(self.will_appear_event())
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
 
         action.on_key_down(self.key_down_event())
 
@@ -492,6 +500,13 @@ class ChannelControlActionTests(unittest.TestCase):
         action = self.create_action({"channelId": "microphone", "mixId": "all"})
 
         action.on_will_appear(self.will_appear_event())
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
         action.on_key_down(self.key_down_event())
 
         self.assertEqual(self.wave_link.toggled_channels, ["microphone"])
@@ -714,6 +729,85 @@ class ChannelControlActionTests(unittest.TestCase):
             ],
         )
         self.assertEqual(payload["selectedMixId"], "monitor")
+
+    def test_unrelated_channel_change_does_not_redraw_or_repeat_inspector_payload(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear(self.will_appear_event())
+        self.assertEqual(self.messages("sendToPropertyInspector"), [])
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
+        self.stream_dock.messages.clear()
+
+        music = self.channels[1]
+        self.wave_link.publish(
+            (
+                self.channels[0],
+                ChannelState(
+                    music.id,
+                    music.name,
+                    not music.is_muted,
+                    music.image,
+                    music.mixes,
+                    0.2,
+                ),
+            )
+        )
+
+        self.assertEqual(self.stream_dock.messages, [])
+
+    def test_property_inspector_updates_stop_after_it_disappears(self) -> None:
+        action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
+        action.on_will_appear(self.will_appear_event())
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
+        action.on_property_inspector_did_disappear(
+            PropertyInspectorDidDisappearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
+        self.stream_dock.messages.clear()
+
+        microphone = self.channels[0]
+        self.wave_link.publish(
+            (
+                ChannelState(
+                    microphone.id,
+                    microphone.name,
+                    microphone.is_muted,
+                    microphone.image,
+                    (
+                        ChannelMixState(
+                            self.monitor_mix.id,
+                            self.monitor_mix.name,
+                            0.3,
+                            True,
+                            self.monitor_mix.image,
+                            self.monitor_mix.image_name,
+                        ),
+                        self.stream_mix,
+                    ),
+                    microphone.level,
+                ),
+                self.channels[1],
+            )
+        )
+
+        self.assertEqual(self.messages("sendToPropertyInspector"), [])
+        self.assertEqual(len(self.messages("setState")), 1)
+        self.assertEqual(len(self.messages("setImage")), 1)
+        self.assertEqual(self.messages("setTitle"), [])
 
     def test_knob_receives_level_meter_and_volume_feedback(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})

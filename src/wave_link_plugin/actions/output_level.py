@@ -147,7 +147,12 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
     def _display_target(self, output: OutputState | None) -> LevelDisplayTarget:
         if output is None:
             return LevelDisplayTarget(0.0, True, None, (None,))
-        return LevelDisplayTarget(output.level, output.is_muted, output.output_id, (output,))
+        return LevelDisplayTarget(
+            output.level,
+            output.is_muted,
+            output.output_id,
+            (output.device_id, output.output_id, output.name),
+        )
 
     def _render_key_image(
         self,
@@ -239,7 +244,7 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
         if outputs is None:
             wave_link = self._wave_link
             outputs = wave_link.outputs if wave_link is not None else ()
-        self.send_typed_to_property_inspector(
+        self._send_property_inspector_message(
             OutputsMessage(
                 outputs=tuple(
                     OutputOption(

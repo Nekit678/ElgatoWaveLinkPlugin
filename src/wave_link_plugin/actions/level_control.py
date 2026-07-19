@@ -16,8 +16,11 @@ from mirabox_sdk import (
     DialDownEvent,
     DialRotateEvent,
     DidReceiveSettingsEvent,
+    JsonCodec,
+    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
+    PropertyInspectorDidDisappearEvent,
     SendToPluginEvent,
     TouchTapEvent,
     WillAppearEvent,
@@ -72,10 +75,17 @@ class LevelControlAction(
         self._volume_preview_active = False
         self._volume_preview_generation = 0
         self._volume_preview_timer: Timer | None = None
+        self._last_title: str | None = None
+        self._last_state: int | None = None
+        self._last_key_feedback: tuple[object, ...] | None = None
+        self._last_key_image: str | None = None
         self._last_display_feedback: tuple[object, ...] | None = None
+        self._property_inspector_visible = False
+        self._last_property_inspector_payload: JsonObject | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
         self._controller_override = None
+        self._reset_feedback_cache()
         self._update_controller(self._controller_from_event(event.controller, event.coordinates))
         self._wave_link = self._wave_link_service
         self._add_item_listener(self._wave_link)
@@ -86,6 +96,8 @@ class LevelControlAction(
 
     def on_will_disappear(self, _event: WillDisappearEvent | None = None) -> None:
         self._cancel_volume_preview()
+        self._property_inspector_visible = False
+        self._last_property_inspector_payload = None
         wave_link = self._wave_link
         if wave_link is None:
             return
@@ -138,7 +150,16 @@ class LevelControlAction(
         self,
         _event: PropertyInspectorDidAppearEvent,
     ) -> None:
-        self._send_items_to_property_inspector()
+        self._property_inspector_visible = True
+        self._last_property_inspector_payload = None
+        self._sync_property_inspector()
+
+    def on_property_inspector_did_disappear(
+        self,
+        _event: PropertyInspectorDidDisappearEvent,
+    ) -> None:
+        self._property_inspector_visible = False
+        self._last_property_inspector_payload = None
 
     def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
         if event.message.name != self._request_name:
@@ -156,7 +177,7 @@ class LevelControlAction(
         if controller_changed and wave_link is not None:
             self._apply_items(self._items(wave_link))
         else:
-            self._send_items_to_property_inspector()
+            self._sync_property_inspector()
         if wave_link is not None:
             self._watch(self._refresh_items(wave_link), self._refresh_operation)
 
@@ -214,15 +235,36 @@ class LevelControlAction(
         if target.meter_key != self._meter_key:
             self._meter_key = target.meter_key
             self._level_meter = 0.0
-        self.set_title("")
-        self.set_state(int(target.is_muted))
-        self._set_key_image(self._render_key_image(selection, target))
+        if self._last_title != "":
+            self.set_title("")
+            self._last_title = ""
+        state = int(target.is_muted)
+        if self._last_state != state:
+            self.set_state(state)
+            self._last_state = state
+        self._set_key_image(selection, target)
         self._set_display_feedback(selection)
-        self._send_items_to_property_inspector(items)
+        self._sync_property_inspector(items)
 
-    def _set_key_image(self, image: str) -> None:
-        if self._controller is Controller.KEYPAD:
+    def _set_key_image(self, selection: SelectionT, target: LevelDisplayTarget) -> None:
+        if self._controller is not Controller.KEYPAD:
+            return
+        feedback = (
+            target.cache_key,
+            target.level,
+            target.is_muted,
+            self.settings.control_type,
+            self.settings.set_level,
+            self.settings.adjustment,
+            self.settings.style,
+        )
+        if feedback == self._last_key_feedback:
+            return
+        image = self._render_key_image(selection, target)
+        if image != self._last_key_image:
             self.set_image(image)
+        self._last_key_feedback = feedback
+        self._last_key_image = image
 
     def _update_controller(
         self,
@@ -240,6 +282,8 @@ class LevelControlAction(
         used_level_meter = self._uses_level_meter
         self._controller = controller
         uses_level_meter = self._uses_level_meter
+        self._last_key_feedback = None
+        self._last_key_image = None
         self._last_display_feedback = None
         wave_link = self._wave_link
         if wave_link is not None:
@@ -351,12 +395,8 @@ class LevelControlAction(
             scale_kind = self._encoder_scale_kind()
             scale_value = target.level if scale_kind == "volume" else self._level_meter
             feedback_key = (*common_feedback_key, scale_kind, round(scale_value, 2))
-            image_data = self._render_display_image(
-                selection,
-                target,
-                scale_value,
-                scale_kind,
-            )
+            root_attributes = ""
+            show_volume_marker = False
         else:
             if self.settings.style is LevelControlStyle.LEVEL_METER:
                 scale_mode = "meter"
@@ -375,18 +415,44 @@ class LevelControlAction(
                 round(self._level_meter, 2),
                 self.settings.style,
             )
-            image_data = self._render_display_image(
-                selection,
-                target,
-                scale_value,
-                scale_kind,
-                root_attributes=f' data-touchbar="true" data-scale-mode="{scale_mode}"',
-                show_volume_marker=scale_mode == "combined",
-            )
+            root_attributes = f' data-touchbar="true" data-scale-mode="{scale_mode}"'
+            show_volume_marker = scale_mode == "combined"
         if feedback_key == self._last_display_feedback:
             return
-        self._last_display_feedback = feedback_key
+        image_data = self._render_display_image(
+            selection,
+            target,
+            scale_value,
+            scale_kind,
+            root_attributes=root_attributes,
+            show_volume_marker=show_volume_marker,
+        )
         self.set_image(image_data)
+        self._last_display_feedback = feedback_key
+
+    def _reset_feedback_cache(self) -> None:
+        self._last_title = None
+        self._last_state = None
+        self._last_key_feedback = None
+        self._last_key_image = None
+        self._last_display_feedback = None
+
+    def _sync_property_inspector(self, items: tuple[ItemT, ...] | None = None) -> None:
+        if self._property_inspector_visible:
+            self._send_items_to_property_inspector(items)
+
+    def _send_property_inspector_message(
+        self,
+        payload: Any,
+        codec: JsonCodec[Any],
+    ) -> None:
+        if not self._property_inspector_visible:
+            return
+        wire_payload = codec.encode(payload)
+        if wire_payload == self._last_property_inspector_payload:
+            return
+        self.send_to_property_inspector(wire_payload)
+        self._last_property_inspector_payload = wire_payload
 
     def _watch(self, future: Future[Any], operation: str) -> None:
         def completed(result: Future[Any]) -> None:

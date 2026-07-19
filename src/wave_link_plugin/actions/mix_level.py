@@ -160,7 +160,12 @@ class MixLevelAction(LevelControlAction[MixLevelSettings, MixState, MixState | N
     def _display_target(self, mix: MixState | None) -> LevelDisplayTarget:
         if mix is None:
             return LevelDisplayTarget(0.0, True, None, (None,))
-        return LevelDisplayTarget(mix.level, mix.is_muted, mix.id, (mix,))
+        return LevelDisplayTarget(
+            mix.level,
+            mix.is_muted,
+            mix.id,
+            (mix.id, mix.name, mix.image, mix.image_name),
+        )
 
     def _render_key_image(
         self,
@@ -245,7 +250,7 @@ class MixLevelAction(LevelControlAction[MixLevelSettings, MixState, MixState | N
         if mixes is None:
             wave_link = self._wave_link
             mixes = wave_link.mixes if wave_link is not None else ()
-        self.send_typed_to_property_inspector(
+        self._send_property_inspector_message(
             MixesMessage(
                 mixes=tuple(MixOption(id=mix.id, name=mix.name) for mix in mixes),
                 selected_mix_id=self.settings.mix_id or "",

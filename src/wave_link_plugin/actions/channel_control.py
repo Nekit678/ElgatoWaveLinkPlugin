@@ -477,7 +477,7 @@ class ChannelControlAction(
         if channels is None:
             wave_link = self._wave_link
             channels = wave_link.channels if wave_link is not None else ()
-        self.send_typed_to_property_inspector(
+        self._send_property_inspector_message(
             ChannelsMessage(
                 channels=tuple(
                     ChannelOption(
