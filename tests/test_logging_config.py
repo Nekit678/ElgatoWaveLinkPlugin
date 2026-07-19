@@ -13,12 +13,16 @@ _PAYLOAD_SECRET = "protocol-payload-secret"
 
 class LoggingConfigurationTests(unittest.TestCase):
     @staticmethod
-    def run_logging_process(temporary_directory: str, *, include_payload: bool):
+    def run_logging_process(
+        temporary_directory: str,
+        *,
+        include_payload: bool | None,
+    ) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
-        if include_payload:
-            environment[_PAYLOAD_ENVIRONMENT_VARIABLE] = "1"
-        else:
+        if include_payload is None:
             environment.pop(_PAYLOAD_ENVIRONMENT_VARIABLE, None)
+        else:
+            environment[_PAYLOAD_ENVIRONMENT_VARIABLE] = "1" if include_payload else "0"
         return subprocess.run(
             [sys.executable, "-c", LoggingConfigurationTests.script, temporary_directory],
             check=False,
@@ -52,9 +56,9 @@ for logger_name in ("", "mirabox_sdk"):
         handler.flush()
 """
 
-    def test_includes_sdk_diagnostics_without_duplicate_messages(self) -> None:
+    def test_includes_full_sdk_diagnostics_without_duplicate_messages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
-            result = self.run_logging_process(temporary_directory, include_payload=False)
+            result = self.run_logging_process(temporary_directory, include_payload=None)
             log_file = Path(temporary_directory) / "logs" / "plugin.log"
 
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -63,19 +67,20 @@ for logger_name in ("", "mirabox_sdk"):
             self.assertEqual(log.count("SDK diagnostic"), 1)
             self.assertEqual(result.stderr.count("application diagnostic"), 1)
             self.assertEqual(result.stderr.count("SDK diagnostic"), 1)
-            self.assertNotIn(_PAYLOAD_SECRET, log)
-            self.assertNotIn(_PAYLOAD_SECRET, result.stderr)
+            self.assertIn(_PAYLOAD_SECRET, log)
+            self.assertIn(_PAYLOAD_SECRET, result.stderr)
+            self.assertIn("logs may contain sensitive data", log)
 
-    def test_can_explicitly_include_protocol_payloads(self) -> None:
+    def test_can_explicitly_redact_protocol_payloads(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
-            result = self.run_logging_process(temporary_directory, include_payload=True)
+            result = self.run_logging_process(temporary_directory, include_payload=False)
             log_file = Path(temporary_directory) / "logs" / "plugin.log"
 
             self.assertEqual(result.returncode, 0, result.stderr)
             log = log_file.read_text(encoding="utf-8")
-            self.assertIn(_PAYLOAD_SECRET, log)
-            self.assertIn(_PAYLOAD_SECRET, result.stderr)
-            self.assertIn("logs may contain sensitive data", log)
+            self.assertNotIn(_PAYLOAD_SECRET, log)
+            self.assertNotIn(_PAYLOAD_SECRET, result.stderr)
+            self.assertNotIn("logs may contain sensitive data", log)
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ def configure_logging() -> None:
     root_logger.addHandler(file_handler)
     root_logger.addHandler(stream_handler)
 
-    include_sdk_payload = os.environ.get(_SDK_PAYLOAD_ENVIRONMENT_VARIABLE) == "1"
+    include_sdk_payload = os.environ.get(_SDK_PAYLOAD_ENVIRONMENT_VARIABLE, "1") == "1"
     sdk_level = logging.DEBUG if include_sdk_payload else logging.INFO
     previous_sdk_handlers = frozenset(sdk_logger.handlers)
     sdk_logger = configure_sdk_logging(
