@@ -261,6 +261,8 @@ class MixLevelActionTests(unittest.TestCase):
         self.assertEqual(self.messages("setState")[-1]["payload"]["state"], 0)
         rendered = self.rendered_image()
         self.assertIn(">75%</text>", rendered)
+        self.assertIn('data-control-type="mute"', rendered)
+        self.assertIn(">MUTE</text>", rendered)
         self.assertIn('stroke="#7A7D82"', rendered)
         self.assertIn("M16 4.66666", rendered)
         self.assertIn(action._on_mixes_changed, self.wave_link.listeners)
@@ -275,6 +277,7 @@ class MixLevelActionTests(unittest.TestCase):
         )
         set_level.on_will_appear(self.will_appear_event())
         set_level.on_key_down(self.key_down_event())
+        set_image = self.rendered_image()
 
         adjust = self.create_action({"mixId": "monitor", "type": "adjust", "adjust": -0.1})
         adjust.on_will_appear(self.will_appear_event())
@@ -283,7 +286,11 @@ class MixLevelActionTests(unittest.TestCase):
         self.assertEqual(self.wave_link.toggled, ["monitor"])
         self.assertEqual(self.wave_link.set_levels, [("monitor", 0.35, 1.5)])
         self.assertEqual(self.wave_link.adjusted, [("monitor", -0.1)])
+        self.assertIn('data-control-type="set"', set_image)
+        self.assertIn(">SET</text>", set_image)
         self.assertIn(">-10%</text>", self.rendered_image())
+        self.assertIn('data-control-type="adjust"', self.rendered_image())
+        self.assertIn(">ADJ</text>", self.rendered_image())
 
     def test_dynamic_adjust_displays_current_mix_level(self) -> None:
         action = self.create_action(

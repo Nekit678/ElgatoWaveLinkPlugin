@@ -43,6 +43,11 @@ logger = logging.getLogger(__name__)
 _VOLUME_PREVIEW_SECONDS = 2.0
 _UNMUTED_BORDER = "#7A7D82"
 _MUTED_BORDER = "#FF3C4E"
+_CONTROL_BADGES = {
+    MixLevelType.MUTE: ("MUTE", "#59616E"),
+    MixLevelType.SET: ("SET", "#087DEA"),
+    MixLevelType.ADJUST: ("ADJ", "#7A5AF8"),
+}
 
 
 def _mix_icon(
@@ -85,14 +90,15 @@ def _render_mix_key_image(
     border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
     detail_color = _MUTED_BORDER if is_muted else "#F4F5F6"
     icon = _mix_icon(mix, "#F4F5F6", 42, 24, 44)
-    marker = ""
-    if control_type is MixLevelType.ADJUST:
-        marker = (
-            '  <circle cx="82" cy="64" r="11" fill="#F4F5F6" stroke="#111318"'
-            ' stroke-width="2"/>\n'
-            '  <path d="M77 64H87M82 59V69" stroke="#111318" stroke-width="2.5"'
-            ' stroke-linecap="round"/>\n'
-        )
+    badge_label, badge_color = _CONTROL_BADGES[control_type]
+    control_badge = (
+        f'  <g data-control-type="{control_type.value}">\n'
+        '    <rect x="73" y="14" width="43" height="19" rx="9.5"'
+        f' fill="{badge_color}" stroke="#111318" stroke-width="2"/>\n'
+        '    <text x="94.5" y="27" fill="#FFFFFF" font-family="Arial, sans-serif"'
+        f' font-size="9" font-weight="700" text-anchor="middle">{badge_label}</text>\n'
+        "  </g>\n"
+    )
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg"'
         ' xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128"'
@@ -100,7 +106,7 @@ def _render_mix_key_image(
         '  <rect x="5" y="5" width="118" height="118" rx="12"'
         f' fill="#111318" fill-opacity="0.35" stroke="{border}"'
         ' stroke-width="8"/>\n'
-        f"{icon}{marker}"
+        f"{icon}{control_badge}"
         f'  <text x="64" y="108" fill="{detail_color}" font-family="Arial, sans-serif"'
         f' font-size="20" font-weight="700" text-anchor="middle">'
         f"{escape(percentage_text)}</text>\n"
