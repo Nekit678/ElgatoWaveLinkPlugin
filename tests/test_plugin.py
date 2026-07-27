@@ -58,6 +58,27 @@ REGISTRATION_INFO_JSON = (
 
 
 class PluginActionLifecycleTests(unittest.TestCase):
+    @staticmethod
+    def plugin_with_action(action: Mock) -> Plugin:
+        plugin = Plugin(
+            launch_arguments=launch_arguments(),
+            stream_dock=Mock(),
+            wave_link=Mock(),
+        )
+        event = WillAppearEvent(
+            action="action-uuid",
+            context="context",
+            device="device-uuid",
+            settings={},
+            coordinates=Coordinates(0, 0),
+            controller=Controller.KEYPAD,
+            is_in_multi_action=False,
+        )
+        with patch.object(ACTION_REGISTRY, "create", return_value=action):
+            plugin.on_stream_dock_event(event)
+        action.reset_mock()
+        return plugin
+
     def test_declares_stream_dock_listener_contract(self) -> None:
         self.assertIn(StreamDockListener, Plugin.__mro__)
 
@@ -107,13 +128,8 @@ class PluginActionLifecycleTests(unittest.TestCase):
         )
 
     def test_dispatches_event_object_to_its_action(self) -> None:
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=Mock(),
-            wave_link=Mock(),
-        )
         action = Mock()
-        plugin.actions["context"] = action
+        plugin = self.plugin_with_action(action)
         event = KeyDownEvent(
             action="action-uuid",
             context="context",
@@ -128,13 +144,8 @@ class PluginActionLifecycleTests(unittest.TestCase):
         action.on_key_down.assert_called_once_with(event)
 
     def test_decodes_received_settings_before_dispatching_to_action(self) -> None:
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=Mock(),
-            wave_link=Mock(),
-        )
         action = Mock()
-        plugin.actions["context"] = action
+        plugin = self.plugin_with_action(action)
         event = DidReceiveSettingsEvent(
             action="action-uuid",
             context="context",
@@ -155,13 +166,8 @@ class PluginActionLifecycleTests(unittest.TestCase):
         )
 
     def test_dispatches_touch_tap_to_its_action(self) -> None:
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=Mock(),
-            wave_link=Mock(),
-        )
         action = Mock()
-        plugin.actions["context"] = action
+        plugin = self.plugin_with_action(action)
         event = TouchTapEvent(
             action="action-uuid",
             context="context",
@@ -176,13 +182,8 @@ class PluginActionLifecycleTests(unittest.TestCase):
         action.on_touch_tap.assert_called_once_with(event)
 
     def test_dispatches_mirabox_title_event_to_its_action(self) -> None:
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=Mock(),
-            wave_link=Mock(),
-        )
         action = Mock()
-        plugin.actions["context"] = action
+        plugin = self.plugin_with_action(action)
         event = TitleParametersDidChangeEvent(
             action="action-uuid",
             context="context",
@@ -228,7 +229,7 @@ class PluginActionLifecycleTests(unittest.TestCase):
 
 class PluginCompositionTests(unittest.TestCase):
     @patch("wave_link_plugin.bootstrap.WaveLinkService")
-    @patch("wave_link_plugin.bootstrap.WebSocketStreamDockConnection")
+    @patch("wave_link_plugin.bootstrap.create_experimental_stream_dock_connection")
     @patch("wave_link_plugin.bootstrap.Plugin")
     def test_bootstrap_composes_concrete_adapters(
         self,

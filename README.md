@@ -44,8 +44,9 @@ meter/volume slider, что и Channel Level с Mix Level.
 
 - [`mirabox-stream-dock-sdk`](https://github.com/Nekit678/MiraboxStreamDockSDK)
   предоставляет объектные модели событий и команд, публичные протоколы,
-  WebSocket-транспорт, базовый `Action`, реестр actions, полный runtime плагина
-  и общий CLI-runner согласно разделам
+  WebSocket-транспорт с опциональным экспериментальным runtime-адаптером из
+  `mirabox_sdk.experimental`, базовый `Action`, реестр actions, полный runtime
+  плагина и общий CLI-runner согласно разделам
   [Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
   [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
 - `contracts.py` содержит контракты сервиса Wave Link и общие модели каналов,
@@ -57,6 +58,9 @@ meter/volume slider, что и Channel Level с Mix Level.
 
 Конкретные адаптеры создаются только в `bootstrap.py`. Actions получают узкие
 зависимости через `ActionDependencies` и не зависят от класса `Plugin`.
+Подключение к Stream Dock создаётся через
+`create_experimental_stream_dock_connection()`, поэтому плагин явно использует
+экспериментальную транспортную границу SDK.
 Реализации явно наследуют соответствующие протоколы с абстрактными методами,
 поэтому незавершённую реализацию нельзя создать.
 
