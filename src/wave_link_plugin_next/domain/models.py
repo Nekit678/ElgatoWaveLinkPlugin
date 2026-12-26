@@ -7,6 +7,8 @@ from enum import StrEnum
 
 from .levels import validate_level
 
+ALL_MIX_ID = "all"
+
 
 class LevelControlType(StrEnum):
     """Operations available to a level control."""

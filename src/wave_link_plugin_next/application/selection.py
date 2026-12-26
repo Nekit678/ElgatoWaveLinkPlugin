@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..domain.models import ALL_MIX_ID as ALL_MIX_ID
 from ..domain.models import ChannelMixState, ChannelState, MixState, OutputState
-
-ALL_MIX_ID = "all"
 
 
 @dataclass(frozen=True, slots=True)

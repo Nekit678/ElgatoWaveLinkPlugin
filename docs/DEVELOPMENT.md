@@ -270,3 +270,38 @@ assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 отслеживает подтверждённые подписки в пределах одной сессии. Первый слушатель
 включает все доступные индикаторы своего вида, удаление последнего отключает их.
 Показания индикаторов передаются отдельно от снимков громкости.
+
+### Отображение в новой реализации
+
+Пакет `wave_link_plugin_next.presentation` использует только Domain и стандартную
+библиотеку. Действие передаёт объекты, выбранные в Application, в функции
+[`channel_target`, `mix_target` или `output_target`](../src/wave_link_plugin_next/presentation/feedback.py).
+Результат содержит состояние кнопки `state`, ключ индикатора `meter_key` и данные
+для изображения. Для канала целиком передайте `all_mixes=True`. Если выбранный
+микс исчез, ключ индикатора равен `None`, поэтому показания всего канала
+не попадут на экран недоступного микса.
+
+`key_feedback` формирует подпись кнопки. `display_feedback` выбирает шкалу
+энкодера или Touch Bar. В совмещённом режиме `volume_preview=True` временно
+переключает энкодер на громкость, а Touch Bar показывает сигнал и громкость
+одновременно. Действие управляет таймером и хранит последний `cache_key` отдельно
+для каждого контекста. Если ключ изменился, [рендерер](../src/wave_link_plugin_next/presentation/rendering.py)
+создаёт SVG в виде строки `data:image/svg+xml;base64,...`.
+
+```python
+from wave_link_plugin_next.domain.models import MixState
+from wave_link_plugin_next.presentation.feedback import display_feedback, mix_target
+from wave_link_plugin_next.presentation.rendering import render_display_image
+
+target = mix_target(MixState("stream", "Stream", 0.75, False))
+feedback = display_feedback(target, level_meter=0.4, touchbar=True)
+image = render_display_image(feedback)
+assert feedback.touchbar_mode == "combined"
+assert image.startswith("data:image/svg+xml;base64,")
+```
+
+[`inspector.py`](../src/wave_link_plugin_next/presentation/inspector.py) формирует
+списки каналов, миксов и выходов для Property Inspector. В сообщении сохраняются
+выбранные идентификаторы, даже если цель пропала. Изменения громкости и сигнала
+не меняют список. Кодирование ответа, проверка видимости панели и отправка
+через SDK остаются в Actions.
