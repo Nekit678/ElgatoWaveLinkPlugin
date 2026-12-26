@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from wave_link_plugin_next.domain.levels import (
+from wave_link_plugin.domain.levels import (
     adjust_level,
     fade_steps,
     validate_adjustment,

@@ -1,21 +1,24 @@
-"""Shared SVG and image helpers for Wave Link level-control actions."""
+"""Render Stream Dock key and display SVGs using bundled icons and validated rasters."""
 
 from __future__ import annotations
 
 import base64
 import binascii
 import logging
+import re
 import sys
 from functools import lru_cache
 from html import escape
-from math import cos, pi, sin
+from math import cos, isfinite, pi, sin
 from pathlib import Path
 
-from .level_control_models import LevelControlType
+from ..domain.models import ALL_MIX_ID, LevelControlType
+from .feedback import DisplayFeedback, KeyFeedback, LevelDisplayTarget, MixIcon
 
 logger = logging.getLogger(__name__)
 
 _MAX_IMAGE_BYTES = 512 * 1024
+_INVALID_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _UNMUTED_BORDER = "#7A7D82"
 _MUTED_BORDER = "#FF3C4E"
 _CONTROL_BADGES = {
@@ -25,7 +28,7 @@ _CONTROL_BADGES = {
 }
 _MIX_ICON_FILES = {
     "mixes": "mixes.svg",
-    "all": "all.svg",
+    ALL_MIX_ID: "all.svg",
     "crown": "crown.svg",
     "face-satisfied": "facesatisfied.svg",
     "game": "game.svg",
@@ -71,11 +74,11 @@ def mix_icon_svg_at(
         svg = (_plugin_bundle_directory() / "assets" / "mix-icons" / filename).read_text(
             encoding="utf-8"
         )
-    except OSError:
-        logger.warning("Wave Link mix icon asset is missing: %s", filename)
+    except (OSError, UnicodeError):
+        logger.warning("Wave Link mix icon asset is unreadable: %s", filename)
         return None
 
-    svg = svg.replace('fill="white"', f'fill="{color}"')
+    svg = svg.replace('fill="white"', f'fill="{escape(color)}"')
     root_end = svg.find(">")
     body_end = svg.rfind("</svg>")
     view_box_start = svg.find('viewBox="', 0, root_end) + len('viewBox="')
@@ -84,14 +87,14 @@ def mix_icon_svg_at(
         logger.warning("Wave Link mix icon asset is invalid: %s", filename)
         return None
 
-    view_box = escape(svg[view_box_start:view_box_end], quote=True)
+    view_box = svg[view_box_start:view_box_end]
     body = svg[root_end + 1 : body_end].strip()
     try:
         min_x, min_y, width, height = (float(value) for value in view_box.split())
     except ValueError:
         logger.warning("Wave Link mix icon viewBox is invalid: %s", filename)
         return None
-    if width <= 0 or height <= 0:
+    if not all(isfinite(n) for n in (min_x, min_y, width, height)) or width <= 0 or height <= 0:
         logger.warning("Wave Link mix icon viewBox is invalid: %s", filename)
         return None
 
@@ -122,7 +125,7 @@ def resolved_mix_icon_name(
 
 
 def image_data_uri(image: str | None) -> str | None:
-    if not isinstance(image, str) or not image.strip():
+    if not isinstance(image, str):
         return None
 
     encoded = image.strip()
@@ -151,21 +154,122 @@ def image_data_uri(image: str | None) -> str | None:
     return f"data:{media_type};base64,{encoded}"
 
 
-def render_level_key_image(
-    primary_icon: str,
-    percentage_text: str,
-    is_muted: bool,
-    control_type: LevelControlType,
-    *,
-    secondary_icon: str = "",
-    root_attributes: str = "",
-    use_xlink: bool = False,
-    percentage_x: float = 64,
-    percentage_anchor: str = "middle",
-    unmuted_detail_color: str = "#F4F5F6",
-) -> str:
-    border = _MUTED_BORDER if is_muted else _UNMUTED_BORDER
-    detail_color = _MUTED_BORDER if is_muted else unmuted_detail_color
+def _speaker_icon_svg(x: float, y: float, size: float, color: str) -> str:
+    scale = size / 32
+    return (
+        f'  <g transform="translate({x:g} {y:g}) scale({scale:g})"'
+        f' fill="none" data-output-icon="speaker">\n'
+        f'    <path d="M2 11H9L18 4V28L9 21H2V11Z" fill="{color}"/>\n'
+        f'    <path d="M22 11C27 15 27 18 22 22" stroke="{color}" stroke-width="3"'
+        ' stroke-linecap="round"/>\n'
+        "  </g>\n"
+    )
+
+
+def _raster_image(
+    image: str | None, x: float, y: float, size: float, *, rounded: bool = False
+) -> str | None:
+    uri = image_data_uri(image)
+    if uri is None:
+        return None
+    radius = ' rx="5"' if rounded else ""
+    return (
+        f'  <image xlink:href="{escape(uri)}" x="{x:g}" y="{y:g}"'
+        f' width="{size:g}" height="{size:g}"{radius}'
+        ' preserveAspectRatio="xMidYMid meet"/>\n'
+    )
+
+
+def _mix_image(mix: MixIcon | None, color: str, x: float, y: float, size: float) -> str | None:
+    if mix is None:
+        return None
+    name = resolved_mix_icon_name(mix.image_name, mix.id, mix.name)
+    icon = mix_icon_svg_at(name, color, x, y, size) if name else None
+    return icon or _raster_image(mix.image, x, y, size)
+
+
+def _master_mix_icon(mix: MixIcon | None, x: float, y: float, size: float) -> str:
+    color = "#F4F5F6"
+    icon = _mix_image(mix, color, x, y, size)
+    if icon:
+        return icon
+    fallback = mix_icon_svg_at("headphones", color, x, y, size)
+    if fallback is not None:
+        return fallback
+    return (
+        f'  <path d="M{x + size * 0.15:g} {y + size * 0.58:g}V{y + size * 0.45:g}'
+        f" A{size * 0.35:g} {size * 0.35:g} 0 0 1 {x + size * 0.85:g} {y + size * 0.45:g}"
+        f' V{y + size * 0.58:g}" stroke="{color}" stroke-width="4"'
+        ' stroke-linecap="round" fill="none"/>\n'
+    )
+
+
+def _key_icons(target: LevelDisplayTarget) -> tuple[str, str]:
+    if target.kind == "output":
+        return _speaker_icon_svg(39, 25, 50, "#F4F5F6"), ""
+    if target.kind == "mix":
+        return _master_mix_icon(target.mix_icon, 42, 24, 44), ""
+
+    channel = _raster_image(target.channel_image, 37, 20, 54) or (
+        '  <path d="M42 43H54L70 30V76L54 63H42V43Z" fill="#E8EAED"/>\n'
+        '  <path d="M79 42C87 50 87 59 79 67" stroke="#E8EAED"'
+        ' stroke-width="5" stroke-linecap="round"/>\n'
+    )
+    color = _MUTED_BORDER if target.is_muted else "#C7C9CC"
+    mix = _mix_image(target.mix_icon, color, 21, 85, 28) or (
+        '  <path d="M22 101V97C22 89 28 84 35 84C42 84 48 89 48 97V101"'
+        f' stroke="{color}" stroke-width="4" stroke-linecap="round"/>\n'
+        f'  <path d="M22 98V108M48 98V108" stroke="{color}"'
+        ' stroke-width="5" stroke-linecap="round"/>\n'
+    )
+    return channel, mix
+
+
+def _display_icons(target: LevelDisplayTarget) -> tuple[str, str]:
+    if target.kind == "output":
+        return _speaker_icon_svg(9, 7, 32, "#F4F5F6"), ""
+    if target.kind == "mix":
+        return _master_mix_icon(target.mix_icon, 9, 7, 32), ""
+
+    channel = _raster_image(target.channel_image, 9, 7, 32, rounded=True) or (
+        '  <rect x="9" y="7" width="32" height="32" rx="5" fill="#D83A9D"/>\n'
+        '  <path d="M22 29V17.5L33 15.5V26" stroke="#17191D"'
+        ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>\n'
+        '  <circle cx="19.5" cy="30" r="3.6" fill="#17191D"/>\n'
+        '  <circle cx="30.5" cy="27" r="3.6" fill="#17191D"/>\n'
+    )
+    color = "#D94B5F" if target.is_muted else "#D9DADD"
+    mix = _mix_image(target.mix_icon, color, 161, 8, 30)
+    return channel, mix or mix_icon_svg_at("mixes", color, 161, 8, 30) or ""
+
+
+def _unavailable_attribute(target: LevelDisplayTarget) -> str:
+    if target.unavailable is None:
+        return ""
+    return f' data-{target.unavailable}-unavailable="true"'
+
+
+def render_key_image(feedback: KeyFeedback) -> str:
+    """Return a base64-encoded 128 × 128 SVG data URI."""
+    target = feedback.target
+    primary_icon, secondary_icon = _key_icons(target)
+    if target.unavailable is not None:
+        primary_icon = (
+            f'  <g transform="translate(19.2 4) scale(0.7)">{primary_icon}</g>\n'
+            "  <g>\n"
+            '    <rect x="14" y="60" width="100" height="20" rx="5" fill="#FFC24B"/>\n'
+            '    <text x="64" y="75" fill="#111318" font-family="Arial, sans-serif"'
+            ' font-size="14" font-weight="700" text-anchor="middle">Unavailable</text>\n'
+            "  </g>\n"
+        )
+    root_attributes = _unavailable_attribute(target)
+    control_type = feedback.control_type
+    channel = target.kind == "channel"
+    percentage_x = 106 if channel else 64
+    percentage_anchor = "end" if channel else "middle"
+    unmuted_detail_color = "#C7C9CC" if channel else "#F4F5F6"
+    border = _MUTED_BORDER if target.is_muted else _UNMUTED_BORDER
+    detail_color = _MUTED_BORDER if target.is_muted else unmuted_detail_color
     badge_label, badge_color = _CONTROL_BADGES[control_type]
     control_badge = (
         f'  <g data-control-type="{control_type.value}">\n'
@@ -175,7 +279,7 @@ def render_level_key_image(
         f' font-size="9" font-weight="700" text-anchor="middle">{badge_label}</text>\n'
         "  </g>\n"
     )
-    xlink = ' xmlns:xlink="http://www.w3.org/1999/xlink"' if use_xlink else ""
+    xlink = ' xmlns:xlink="http://www.w3.org/1999/xlink"' if target.kind != "output" else ""
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg"{xlink} width="128" height="128"'
         f' viewBox="0 0 128 128" fill="none"{root_attributes}>\n'
@@ -185,36 +289,38 @@ def render_level_key_image(
         f"{primary_icon}{control_badge}{secondary_icon}"
         f'  <text x="{percentage_x:g}" y="108" fill="{detail_color}"'
         ' font-family="Arial, sans-serif" font-size="20" font-weight="700"'
-        f' text-anchor="{percentage_anchor}">{escape(percentage_text)}</text>\n'
+        f' text-anchor="{percentage_anchor}">{escape(feedback.percentage_text)}</text>\n'
         "</svg>\n"
     )
     return _svg_data_uri(svg)
 
 
-def render_level_display_image(
-    title: str,
-    leading_icon: str,
-    level: float,
-    scale_value: float,
-    scale_kind: str,
-    is_muted: bool,
-    *,
-    trailing_icon: str = "",
-    mute_slash: str = "",
-    title_clip_width: float = 145,
-    root_attributes: str = "",
-    show_volume_marker: bool = False,
-    use_xlink: bool = False,
-) -> str:
-    volume_value = max(0.0, min(1.0, level)) * 100
-    clamped_scale = max(0.0, min(1.0, scale_value))
-    scale_percentage = clamped_scale * 100
+def render_display_image(feedback: DisplayFeedback) -> str:
+    """Return a base64-encoded 200 × 100 encoder or Touch Bar SVG data URI."""
+    target = feedback.target
+    leading_icon, trailing_icon = _display_icons(target)
+    title = escape(_INVALID_XML_CHARS.sub("\ufffd", feedback.title))
+    title_clip_width = 108 if target.kind == "channel" else 145
+    mute_slash = ""
+    if target.is_muted:
+        path = "M162 9L190 37" if target.kind == "channel" else "M10 8L40 38"
+        mute_slash = (
+            f'  <path d="{path}" stroke="#D94B5F" stroke-width="3" stroke-linecap="round"/>\n'
+        )
+    root_attributes = ""
+    if feedback.touchbar_mode is not None:
+        root_attributes = f' data-touchbar="true" data-scale-mode="{feedback.touchbar_mode}"'
+    root_attributes += _unavailable_attribute(target)
+    volume_value = target.level * 100
+    scale_kind = feedback.scale_kind
+    scale_value = feedback.scale_value
+    scale_percentage = scale_value * 100
     scale_color = "#3CB85B" if scale_kind == "meter" else "#F4F5F6"
     scale_attribute = (
         'data-level-meter="true"' if scale_kind == "meter" else 'data-volume-slider="true"'
     )
-    scale_opacity = "0.38" if is_muted else "1"
-    border = "#D94B5F" if is_muted else "#53565B"
+    scale_opacity = "0.38" if target.is_muted else "1"
+    border = "#D94B5F" if target.is_muted else "#53565B"
 
     dial_center_x = 79.5
     dial_center_y = 105.0
@@ -238,13 +344,13 @@ def render_level_display_image(
     needle_y = dial_center_y + 34 * sin(needle_angle)
     arc_path = "M32.7346 78A54 54 0 0 1 126.265 78"
     arc_length = 36 * pi
-    visible_arc_length = arc_length * clamped_scale
+    visible_arc_length = arc_length * scale_value
     volume_marker_attributes = (
         f' data-volume-marker="true" data-volume-value="{volume_value:g}"'
-        if show_volume_marker
+        if feedback.touchbar_mode == "combined"
         else ""
     )
-    xlink = ' xmlns:xlink="http://www.w3.org/1999/xlink"' if use_xlink else ""
+    xlink = ' xmlns:xlink="http://www.w3.org/1999/xlink"' if target.kind != "output" else ""
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg"{xlink} width="200" height="100"'
         f' viewBox="0 0 200 100" fill="none"{root_attributes}>\n'
@@ -268,7 +374,8 @@ def render_level_display_image(
         ' stroke-opacity="0.09" stroke-width="1.5" stroke-linecap="round"/>\n'
         f"{leading_icon}"
         f'  <text x="48" y="30" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        f' font-size="18" font-weight="700" clip-path="url(#titleClip)">{escape(title)}</text>\n'
+        ' font-size="18" font-weight="700" clip-path="url(#titleClip)">'
+        f"{title}</text>\n"
         f"{trailing_icon}{mute_slash}{''.join(ticks)}"
         f'  <circle cx="{dial_center_x:g}" cy="{dial_center_y:g}" r="42.9"'
         ' fill="url(#dialFill)" stroke="#050505" stroke-opacity="0.55" stroke-width="4"/>\n'
@@ -283,7 +390,7 @@ def render_level_display_image(
         f' d="M{dial_center_x:g} {dial_center_y:g}L{needle_x:g} {needle_y:g}"'
         ' stroke="#A9ADB2" stroke-width="2.3" stroke-linecap="round"/>\n'
         f'  <text x="185" y="71" fill="#F4F5F6" font-family="Arial, sans-serif"'
-        f' font-size="31" font-weight="700" text-anchor="end">{int(volume_value + 0.5)}</text>\n'
+        f' font-size="31" font-weight="700" text-anchor="end">{target.volume_percent}</text>\n'
         '  <text x="185" y="91" fill="#D9DADD" font-family="Arial, sans-serif"'
         ' font-size="17" font-weight="700" text-anchor="end">%</text>\n'
         "</svg>\n"

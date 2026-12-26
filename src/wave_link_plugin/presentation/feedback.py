@@ -49,6 +49,12 @@ class LevelDisplayTarget:
     channel_image: str | None = None
     mix_icon: MixIcon | None = None
     unavailable: TargetKind | None = None
+    output_device_id: str | None = None
+
+    @property
+    def meter_source(self) -> tuple[str | None, MeterKey | None]:
+        # Meter events carry only the output ID, which can repeat across devices.
+        return self.output_device_id, self.meter_key
 
     @property
     def state(self) -> int:
@@ -126,7 +132,12 @@ def output_target(output: OutputState | None) -> LevelDisplayTarget:
             "output", "Output unavailable", 0.0, True, None, unavailable="output"
         )
     return LevelDisplayTarget(
-        "output", output.name, output.level, output.is_muted, output.output_id
+        "output",
+        output.name,
+        output.level,
+        output.is_muted,
+        output.output_id,
+        output_device_id=output.device_id,
     )
 
 

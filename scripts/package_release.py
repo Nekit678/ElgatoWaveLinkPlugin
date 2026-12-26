@@ -4,6 +4,7 @@ import argparse
 import ast
 import hashlib
 import json
+import subprocess
 import sys
 import sysconfig
 import tomllib
@@ -23,6 +24,29 @@ BUNDLE_FILES = (
     "property-inspector/*.html",
     "property-inspector/*.js",
 )
+REQUIRED_PLUGIN_MODULES = {
+    "wave_link_plugin.actions.level_control",
+    "wave_link_plugin.application.controls",
+    "wave_link_plugin.domain.levels",
+    "wave_link_plugin.infrastructure.wave_link.service",
+    "wave_link_plugin.presentation.rendering",
+}
+
+
+def _validate_executable(executable: Path) -> None:
+    # The SDK imports the registry from source, so check the frozen modules separately.
+    viewer = "PyInstaller.utils.cliutils.archive_viewer"
+    result = subprocess.run(
+        [sys.executable, "-m", viewer, "-r", "-b", str(executable.resolve())],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise ValueError(f"PyInstaller could not inspect {executable}: {result.stderr.strip()}")
+    modules = {line.strip() for line in result.stdout.splitlines()}
+    missing = REQUIRED_PLUGIN_MODULES - modules
+    if missing:
+        raise ValueError(f"{executable} is missing required modules: {', '.join(sorted(missing))}")
 
 
 def _read_versions(project_root: Path) -> tuple[str, str, str]:
@@ -101,7 +125,7 @@ def _runtime_licenses() -> dict[str, Path]:
         installed = distribution(package)
         for path in installed.files or ():
             if path.name == "LICENSE" and path.parts[0].endswith(".dist-info"):
-                licenses[package] = Path(installed.locate_file(path))
+                licenses[package] = Path(str(installed.locate_file(path)))
                 break
         else:
             raise FileNotFoundError(f"Missing license for {package} {installed.version}")
@@ -184,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_parser().parse_args()
     try:
+        _validate_executable(args.executable)
         archive_path, checksum_path = create_release_package(
             PROJECT_ROOT,
             args.executable,

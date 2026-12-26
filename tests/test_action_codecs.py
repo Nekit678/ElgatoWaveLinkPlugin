@@ -14,36 +14,36 @@ from mirabox_sdk import (
     SendToPluginEvent,
 )
 
-from wave_link_plugin_next.actions.channel_control_models import (
+from wave_link_plugin.actions.channel_control_models import (
     CHANNEL_CONTROL_SETTINGS_CODEC,
     CHANNELS_MESSAGE_CODEC,
     GET_CHANNELS_REQUEST_CODEC,
     ChannelControlSettings,
     GetChannelsRequest,
 )
-from wave_link_plugin_next.actions.mix_level_models import (
+from wave_link_plugin.actions.mix_level_models import (
     GET_MIXES_REQUEST_CODEC,
     MIX_LEVEL_SETTINGS_CODEC,
     MIXES_MESSAGE_CODEC,
     GetMixesRequest,
     MixLevelSettings,
 )
-from wave_link_plugin_next.actions.output_level_models import (
+from wave_link_plugin.actions.output_level_models import (
     GET_OUTPUTS_REQUEST_CODEC,
     OUTPUT_LEVEL_SETTINGS_CODEC,
     OUTPUTS_MESSAGE_CODEC,
     GetOutputsRequest,
     OutputLevelSettings,
 )
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     LevelControlType,
     MixState,
     OutputState,
 )
-from wave_link_plugin_next.presentation.feedback import LevelControlStyle
-from wave_link_plugin_next.presentation.inspector import (
+from wave_link_plugin.presentation.feedback import LevelControlStyle
+from wave_link_plugin.presentation.inspector import (
     channels_message,
     mixes_message,
     outputs_message,

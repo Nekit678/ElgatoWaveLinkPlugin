@@ -1,3 +1,5 @@
+"""Assemble the registered actions and their shared Wave Link service."""
+
 from __future__ import annotations
 
 from mirabox_sdk import (
@@ -9,12 +11,12 @@ from mirabox_sdk import (
 from . import actions as _actions  # noqa: F401
 from .action_registry import ACTION_REGISTRY
 from .contracts import ActionDependencies
-from .wave_link import WaveLinkService
+from .infrastructure.wave_link.service import WaveLinkService
+
+__all__ = ["ACTION_REGISTRY", "build_application"]
 
 
 def build_application(launch_arguments: PluginLaunchArguments) -> StreamDockApplication:
-    """Build the plugin with its concrete infrastructure adapters."""
-
     wave_link = WaveLinkService()
     return create_stream_dock_application(
         launch_arguments,

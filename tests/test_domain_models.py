@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     LevelControlType,

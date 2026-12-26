@@ -5,9 +5,9 @@ import unittest
 from dataclasses import replace
 from unittest.mock import AsyncMock, call
 
-from wave_link_plugin_next.application.controls import ControlTarget, LevelControls
-from wave_link_plugin_next.application.ports import MixListener
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.application.controls import ControlTarget, LevelControls
+from wave_link_plugin.application.ports import MixListener
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     MixState,

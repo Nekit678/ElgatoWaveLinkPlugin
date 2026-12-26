@@ -30,6 +30,7 @@ class ActionRegistryTests(unittest.TestCase):
         action = create_action(ACTION_UUID, "context", {}, self.dependencies)
 
         self.assertIsInstance(action, ChannelControlAction)
+        assert action is not None
         self.assertEqual(action.context, "context")
         self.assertEqual(action.settings, ChannelControlSettings())
 
@@ -39,6 +40,7 @@ class ActionRegistryTests(unittest.TestCase):
         action = create_action(MIX_LEVEL_ACTION_UUID, "context", {}, self.dependencies)
 
         self.assertIsInstance(action, MixLevelAction)
+        assert action is not None
         self.assertEqual(action.context, "context")
         self.assertEqual(action.settings, MixLevelSettings())
 
@@ -48,6 +50,7 @@ class ActionRegistryTests(unittest.TestCase):
         action = create_action(OUTPUT_LEVEL_ACTION_UUID, "context", {}, self.dependencies)
 
         self.assertIsInstance(action, OutputLevelAction)
+        assert action is not None
         self.assertEqual(action.context, "context")
         self.assertEqual(action.settings, OutputLevelSettings())
 

@@ -1,7 +1,9 @@
-"""In-memory adapter shared by the current and new Wave Link services."""
+"""In-memory Wave Link adapter for service and integration tests."""
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import threading
 from typing import Any
 
@@ -222,8 +224,20 @@ class FakeWaveLinkAdapter:
         self.stop_calls = 0
 
     async def start(self) -> FakeWaveLinkAPI:
+        self._loop = asyncio.get_running_loop()
         self.start_calls += 1
         return self.api
+
+    def emit(self, method: str, event: object) -> None:
+        """Deliver an event on the adapter loop from a synchronous test."""
+
+        async def dispatch() -> None:
+            for handler in self.api.handlers[method]:
+                result = handler(event)
+                if inspect.isawaitable(result):
+                    await result
+
+        asyncio.run_coroutine_threadsafe(dispatch(), self._loop).result(timeout=1)
 
     async def stop(self) -> None:
         self.stop_calls += 1

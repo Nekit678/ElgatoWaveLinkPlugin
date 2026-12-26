@@ -13,8 +13,8 @@ from mirabox_sdk.testing import StreamDockHarness
 from tests.test_manifest import MANIFEST_PATH, PLUGIN_ID
 from tests.test_plugin import launch_arguments
 from tests.wave_link_fakes import FakeWaveLinkAdapter
-from wave_link_plugin_next import bootstrap
-from wave_link_plugin_next.infrastructure.wave_link.service import WaveLinkService
+from wave_link_plugin import bootstrap
+from wave_link_plugin.infrastructure.wave_link.service import WaveLinkService
 
 
 def key(action: str, context: str, settings: JsonObject, column: int = 0) -> JsonObject:
@@ -152,7 +152,7 @@ class ActionIntegrationTests(unittest.TestCase):
             patch.object(
                 self.adapter.api, "set_output_mute", side_effect=RuntimeError("rejected")
             ) as write,
-            self.assertLogs("wave_link_plugin_next", "WARNING") as logs,
+            self.assertLogs("wave_link_plugin", "WARNING") as logs,
         ):
             host.send_event("keyDown", **output)
             host.wait_for_events(2)

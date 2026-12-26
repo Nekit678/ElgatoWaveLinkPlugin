@@ -1,19 +1,22 @@
-"""Typed settings and Property Inspector messages for output-level control."""
+"""Stream Dock settings and Property Inspector codecs for Output Level."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mirabox_sdk import Controller, JsonCodecDecodeError, JsonObject
+from mirabox_sdk import Controller, JsonObject
 
+from ..domain.models import LevelControlType
+from ..presentation.feedback import LevelControlStyle
+from ..presentation.inspector import OutputOption, OutputsMessage
 from .level_control_models import (
-    LevelControlStyle,
-    LevelControlType,
     decode_controller_request,
     decode_level_control_settings,
     encode_controller_request,
     encode_level_control_settings,
+    option_objects,
     optional_string,
+    require_event,
     required_string,
 )
 
@@ -34,25 +37,6 @@ class OutputLevelSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class GetOutputsRequest:
-    controller: Controller | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class OutputOption:
-    device_id: str
-    output_id: str
-    name: str
-
-
-@dataclass(frozen=True, slots=True)
-class OutputsMessage:
-    outputs: tuple[OutputOption, ...]
-    selected_device_id: str
-    selected_output_id: str
-
-
-@dataclass(frozen=True, slots=True)
 class OutputLevelSettingsCodec:
     def decode(self, value: JsonObject) -> OutputLevelSettings:
         common = decode_level_control_settings(
@@ -62,25 +46,18 @@ class OutputLevelSettingsCodec:
         return OutputLevelSettings(
             device_id=optional_string(value, "outputDeviceId"),
             output_id=optional_string(value, "outputId"),
-            control_type=common.control_type,
-            set_level=common.set_level,
-            fade_seconds=common.fade_seconds,
-            adjustment=common.adjustment,
-            style=common.style,
-            extra=common.extra,
+            **common,
         )
 
     def encode(self, value: OutputLevelSettings) -> JsonObject:
-        result = encode_level_control_settings(value)
-        if value.device_id is None:
-            result.pop("outputDeviceId", None)
-        else:
-            result["outputDeviceId"] = value.device_id
-        if value.output_id is None:
-            result.pop("outputId", None)
-        else:
-            result["outputId"] = value.output_id
-        return result
+        return encode_level_control_settings(
+            value, outputDeviceId=value.device_id, outputId=value.output_id
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class GetOutputsRequest:
+    controller: Controller | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,26 +72,16 @@ class GetOutputsRequestCodec:
 @dataclass(frozen=True, slots=True)
 class OutputsMessageCodec:
     def decode(self, value: JsonObject) -> OutputsMessage:
-        event = required_string(value, "event")
-        if event != "outputs":
-            raise JsonCodecDecodeError("expected 'outputs'", path=("event",))
-        raw_outputs = value.get("outputs")
-        if not isinstance(raw_outputs, list):
-            raise JsonCodecDecodeError("expected array", path=("outputs",))
-        outputs: list[OutputOption] = []
-        for output_index, raw_output in enumerate(raw_outputs):
-            output_path = ("outputs", output_index)
-            if not isinstance(raw_output, dict):
-                raise JsonCodecDecodeError("expected object", path=output_path)
-            outputs.append(
-                OutputOption(
-                    device_id=required_string(raw_output, "deviceId", output_path),
-                    output_id=required_string(raw_output, "outputId", output_path),
-                    name=required_string(raw_output, "name", output_path),
-                )
-            )
+        require_event(value, "outputs")
         return OutputsMessage(
-            outputs=tuple(outputs),
+            outputs=tuple(
+                OutputOption(
+                    device_id=required_string(output, "deviceId", path),
+                    output_id=required_string(output, "outputId", path),
+                    name=required_string(output, "name", path),
+                )
+                for output, path in option_objects(value, "outputs")
+            ),
             selected_device_id=required_string(value, "selectedDeviceId"),
             selected_output_id=required_string(value, "selectedOutputId"),
         )

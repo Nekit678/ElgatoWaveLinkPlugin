@@ -4,7 +4,7 @@ import base64
 import unittest
 from concurrent.futures import Future
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from mirabox_sdk import (
     Controller,
@@ -13,6 +13,7 @@ from mirabox_sdk import (
     DialRotateEvent,
     DidReceiveSettingsEvent,
     JsonCodecDecodeError,
+    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     PropertyInspectorDidDisappearEvent,
@@ -32,7 +33,12 @@ from wave_link_plugin.actions.channel_control_models import (
     ChannelControlStyle,
     ChannelControlType,
 )
-from wave_link_plugin.contracts import ActionDependencies, ChannelMixState, ChannelState
+from wave_link_plugin.contracts import (
+    ActionDependencies,
+    ChannelMixState,
+    ChannelState,
+    WaveLinkPort,
+)
 
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MICROPHONE_IMAGE = (
@@ -166,7 +172,7 @@ class FakeWaveLinkService:
 
 class ChannelControlSettingsCodecTests(unittest.TestCase):
     def test_decodes_and_encodes_all_control_modes(self) -> None:
-        wire_settings = {
+        wire_settings: JsonObject = {
             "channelId": "music",
             "mixId": "monitor",
             "type": "adjust",
@@ -204,7 +210,7 @@ class ChannelControlSettingsCodecTests(unittest.TestCase):
         self.assertEqual(settings.style, ChannelControlStyle.STATIC)
 
     def test_rejects_invalid_control_settings_at_the_wire_boundary(self) -> None:
-        invalid_settings = (
+        invalid_settings: tuple[tuple[JsonObject, tuple[str]], ...] = (
             ({"type": "volume"}, ("type",)),
             ({"set": True}, ("set",)),
             ({"set": 1.1}, ("set",)),
@@ -267,7 +273,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.stream_dock = FakeStreamDockSender()
         self.dependencies = ActionDependencies(
             stream_dock=self.stream_dock,
-            wave_link=self.wave_link,
+            wave_link=cast(WaveLinkPort, self.wave_link),
         )
 
     def create_action(
@@ -416,7 +422,7 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear(self.will_appear_event())
         monitor_image = self.rendered_image()
 
-        new_settings = {"channelId": "microphone", "mixId": "stream"}
+        new_settings: JsonObject = {"channelId": "microphone", "mixId": "stream"}
         action.update_settings_from_wire(new_settings)
         action.on_did_receive_settings(
             DidReceiveSettingsEvent(
@@ -913,7 +919,7 @@ class ChannelControlActionTests(unittest.TestCase):
         action.on_will_appear(self.will_appear_event(Controller.KNOB))
         monitor_image = self.rendered_image()
 
-        new_settings = {"channelId": "microphone", "mixId": "stream"}
+        new_settings: JsonObject = {"channelId": "microphone", "mixId": "stream"}
         action.update_settings_from_wire(new_settings)
         action.on_did_receive_settings(
             DidReceiveSettingsEvent(
@@ -1070,7 +1076,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
 
     def test_controller_change_replaces_button_image_with_touchbar_feedback(self) -> None:
-        settings = {"channelId": "microphone", "mixId": "monitor"}
+        settings: JsonObject = {"channelId": "microphone", "mixId": "monitor"}
         action = self.create_action(settings)
         action.on_will_appear(self.will_appear_event(Controller.KEYPAD))
         self.assertNotIn('data-touchbar="true"', self.rendered_image())
@@ -1109,7 +1115,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('data-touchbar="true"', self.rendered_image())
         self.assertIn(action._on_channel_meter_changed, self.wave_link.meter_listeners)
 
-        settings = {"channelId": "microphone", "mixId": "monitor"}
+        settings: JsonObject = {"channelId": "microphone", "mixId": "monitor"}
         action.on_did_receive_settings(
             DidReceiveSettingsEvent(
                 action=ACTION_UUID,

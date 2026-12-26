@@ -20,10 +20,10 @@ from mirabox_sdk import (
 )
 from mirabox_sdk.testing import FakeStreamDockSender
 
-from wave_link_plugin_next.application.ports import WaveLinkPort
-from wave_link_plugin_next.bootstrap import ACTION_REGISTRY
-from wave_link_plugin_next.contracts import ActionDependencies
-from wave_link_plugin_next.domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from wave_link_plugin.application.ports import WaveLinkPort
+from wave_link_plugin.bootstrap import ACTION_REGISTRY
+from wave_link_plugin.contracts import ActionDependencies
+from wave_link_plugin.domain.models import ChannelMixState, ChannelState, MixState, OutputState
 
 _Action = Action[Any, ActionDependencies]
 

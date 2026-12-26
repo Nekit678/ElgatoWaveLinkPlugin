@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from wave_link_plugin_next.presentation.rendering import (
+from wave_link_plugin.presentation.rendering import (
     image_data_uri,
     mix_icon_svg_at,
     resolved_mix_icon_name,
@@ -80,5 +80,5 @@ class MixIconTests(unittest.TestCase):
                 svg = mix_icon_svg_at("number1", "#ABCDEF", 0, 0, 32)
                 self.assertIn('id="test-icon"', svg or "")
                 self.assertIn('transform="translate(0 8) scale(2)"', svg or "")
-                with self.assertLogs("wave_link_plugin_next.presentation", level="WARNING"):
+                with self.assertLogs("wave_link_plugin.presentation", level="WARNING"):
                     self.assertIsNone(mix_icon_svg_at("headphones", "#ABCDEF", 21, 85, 28))

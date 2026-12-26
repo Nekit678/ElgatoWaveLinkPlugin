@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import subprocess
 import tempfile
 import tomllib
 import unittest
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +16,7 @@ from scripts.package_release import (
     BUNDLE_NAME,
     PROPERTY_INSPECTOR_CLIENT_PATH,
     create_release_package,
+    main,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +25,46 @@ ROOT = Path(__file__).resolve().parents[1]
 def project_version() -> str:
     with (ROOT / "pyproject.toml").open("rb") as stream:
         return tomllib.load(stream)["project"]["version"]
+
+
+class ReleaseCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.executable = root / "WaveLinkPlugin.exe"
+        self.executable.write_bytes(b"test executable")
+        self.output = root / "release"
+        args = ["package_release", "--executable", str(self.executable)]
+        self.enterContext(patch("sys.argv", [*args, "--output-directory", str(self.output)]))
+        self.viewer = self.enterContext(patch("subprocess.run"))
+        self.errors = self.enterContext(redirect_stderr(StringIO()))
+        self.enterContext(redirect_stdout(StringIO()))
+
+    def test_packages_the_inspected_executable_with_all_plugin_layers(self) -> None:
+        listing = """Contents of 'PYZ.pyz' (PYZ):
+ wave_link_plugin.actions.level_control
+ wave_link_plugin.application.controls
+ wave_link_plugin.domain.levels
+ wave_link_plugin.infrastructure.wave_link.service
+ wave_link_plugin.presentation.rendering
+"""
+        self.viewer.return_value = subprocess.CompletedProcess([], 0, stdout=listing)
+        self.assertEqual(main(), 0, self.errors.getvalue())
+        self.viewer.assert_called_once()
+        self.assertEqual(Path(self.viewer.call_args.args[0][-1]), self.executable.resolve())
+        self.assertTrue(list(self.output.glob("*.zip")))
+
+    def test_rejects_the_legacy_service_before_writing_a_zip(self) -> None:
+        listing = " wave_link_plugin.wave_link\n wave_link_plugin.actions.level_control_rendering\n"
+        self.viewer.return_value = subprocess.CompletedProcess([], 0, stdout=listing)
+        self.assertEqual(main(), 1)
+        self.assertIn("wave_link_plugin.infrastructure.wave_link.service", self.errors.getvalue())
+        self.assertFalse(self.output.exists())
+
+    def test_reports_archive_inspection_failure(self) -> None:
+        self.viewer.return_value = subprocess.CompletedProcess([], 1, stderr="Invalid archive")
+        self.assertEqual(main(), 1)
+        self.assertIn("Invalid archive", self.errors.getvalue())
+        self.assertFalse(self.output.exists())
 
 
 class ReleasePackageTests(unittest.TestCase):

@@ -28,29 +28,30 @@ class MeterSubscriptionManager:
 
     def __init__(self, client: WaveLinkAPI) -> None:
         self._client = client
-        self._lock = asyncio.Lock()
         self._subscribed: dict[MeterKind, set[_Meter]] = {
             "channel": set(),
             "mix": set(),
             "output": set(),
         }
+        self._locks = {kind: asyncio.Lock() for kind in self._subscribed}
 
-    async def sync_channels(self, channels: tuple[ChannelState, ...]) -> None:
+    async def sync_channels(self, channels: tuple[ChannelState, ...]) -> bool:
         desired: set[_Meter] = set()
         for channel in channels:
             desired.add((channel.id, None))
             desired.update((channel.id, mix.id) for mix in channel.mixes)
-        await self._sync("channel", desired)
+        return await self._sync("channel", desired)
 
-    async def sync_mixes(self, mixes: tuple[MixState, ...]) -> None:
-        await self._sync("mix", {(mix.id, None) for mix in mixes})
+    async def sync_mixes(self, mixes: tuple[MixState, ...]) -> bool:
+        return await self._sync("mix", {(mix.id, None) for mix in mixes})
 
-    async def sync_outputs(self, outputs: tuple[OutputState, ...]) -> None:
-        await self._sync("output", {(output.output_id, None) for output in outputs})
+    async def sync_outputs(self, outputs: tuple[OutputState, ...]) -> bool:
+        return await self._sync("output", {(output.output_id, None) for output in outputs})
 
-    async def _sync(self, kind: MeterKind, desired: set[_Meter]) -> None:
+    async def _sync(self, kind: MeterKind, desired: set[_Meter]) -> bool:
+        """Return whether every requested change has been confirmed."""
         # A listener change may arrive while a snapshot refresh is awaiting confirmation.
-        async with self._lock:
+        async with self._locks[kind]:
             subscribed = self._subscribed[kind]
             for enabled, changes in ((True, desired - subscribed), (False, subscribed - desired)):
                 for target_id, sub_id in sorted(changes, key=_meter_order):
@@ -72,3 +73,4 @@ class MeterSubscriptionManager:
                         subscribed.add((target_id, sub_id))
                     else:
                         subscribed.remove((target_id, sub_id))
+            return subscribed == desired

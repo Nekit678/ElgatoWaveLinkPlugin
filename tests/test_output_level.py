@@ -11,6 +11,7 @@ from mirabox_sdk import (
     DialDownEvent,
     DialRotateEvent,
     JsonCodecDecodeError,
+    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     PropertyInspectorMessage,
@@ -113,7 +114,7 @@ class FakeWaveLinkService:
 
 class OutputLevelSettingsCodecTests(unittest.TestCase):
     def test_decodes_and_encodes_all_control_settings(self) -> None:
-        wire_settings = {
+        wire_settings: JsonObject = {
             "outputDeviceId": "nvidia",
             "outputId": "hdmi",
             "type": "adjust",
@@ -142,7 +143,7 @@ class OutputLevelSettingsCodecTests(unittest.TestCase):
         self.assertEqual(OUTPUT_LEVEL_SETTINGS_CODEC.encode(settings), wire_settings)
 
     def test_rejects_invalid_output_and_control_settings(self) -> None:
-        for wire_settings, expected_path in (
+        invalid_settings: tuple[tuple[JsonObject, tuple[str]], ...] = (
             ({"outputDeviceId": 1}, ("outputDeviceId",)),
             ({"outputId": 1}, ("outputId",)),
             ({"type": "volume"}, ("type",)),
@@ -150,7 +151,8 @@ class OutputLevelSettingsCodecTests(unittest.TestCase):
             ({"fading": -0.1}, ("fading",)),
             ({"adjust": 0.11}, ("adjust",)),
             ({"style": "meter"}, ("style",)),
-        ):
+        )
+        for wire_settings, expected_path in invalid_settings:
             with self.subTest(settings=wire_settings):
                 with self.assertRaises(JsonCodecDecodeError) as raised:
                     OUTPUT_LEVEL_SETTINGS_CODEC.decode(wire_settings)

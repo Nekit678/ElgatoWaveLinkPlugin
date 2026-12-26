@@ -6,13 +6,13 @@ from unittest.mock import Mock, call
 
 from wavelink_adapter import WaveLinkAPI
 
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     MixState,
     OutputState,
 )
-from wave_link_plugin_next.infrastructure.wave_link.meter_subscriptions import (
+from wave_link_plugin.infrastructure.wave_link.meter_subscriptions import (
     MeterSubscriptionManager,
 )
 
@@ -67,7 +67,7 @@ class MeterSubscriptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_changes_are_retried_without_repeating_confirmed_changes(self) -> None:
         mixes = (MixState("a", "A", 0.7, False), MixState("b", "B", 0.5, True))
         self.subscribe.side_effect = [TimeoutError(), None, None, TimeoutError(), None, None]
-        with self.assertLogs("wave_link_plugin_next.infrastructure", level="WARNING") as logs:
+        with self.assertLogs("wave_link_plugin.infrastructure", level="WARNING") as logs:
             await self.manager.sync_mixes(mixes)
             await self.manager.sync_mixes(mixes)
             await self.manager.sync_mixes(())

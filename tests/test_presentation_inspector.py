@@ -3,8 +3,8 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from wave_link_plugin_next.domain.models import ChannelMixState, ChannelState, MixState, OutputState
-from wave_link_plugin_next.presentation.inspector import (
+from wave_link_plugin.domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from wave_link_plugin.presentation.inspector import (
     ChannelOption,
     ChannelsMessage,
     MixesMessage,

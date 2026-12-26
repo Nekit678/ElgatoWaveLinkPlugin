@@ -46,6 +46,12 @@ Expand-Archive release\WaveLink-0.1.1-windows-x64.zip -DestinationPath build\che
 mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
 ```
 
+Перед созданием ZIP упаковщик запускает просмотрщик архивов PyInstaller
+и проверяет наличие модулей всех пяти слоёв в EXE. Это отдельная проверка,
+поскольку `validate-plugin` загружает реестр действий из окружения Python.
+При переименовании модулей обновите `REQUIRED_PLUGIN_MODULES` в
+[`scripts/package_release.py`](../scripts/package_release.py).
+
 В каталоге `release` появятся ZIP и его контрольная сумма SHA-256. Упаковщик
 сверяет версии, проверяет JavaScript-клиент SDK и берёт лицензии из окружения
 сборки. В архив входят манифест, ресурсы SVG, HTML и JavaScript панели
@@ -56,6 +62,10 @@ mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --regist
 Страница отладки Stream Dock доступна по адресу `http://localhost:23519/`.
 
 ## Архитектура
+
+CLI и Windows-сборка запускают один пакет `wave_link_plugin`.
+[Архитектура плагина](ARCHITECTURE.md) описывает границы слоёв,
+обработку команд и правила синхронизации.
 
 Плагин использует [`mirabox-stream-dock-sdk` 0.5.0](https://github.com/Nekit678/MiraboxStreamDockSDK/tree/v0.5.0).
 SDK управляет WebSocket-соединением, регистрацией в Stream Dock и доставкой
@@ -69,18 +79,19 @@ SDK управляет WebSocket-соединением, регистрацие�
 и останавливает его после завершения обработчиков. При выходе CLI вызывает
 `stop()` и проверяет результат остановки.
 
-- `contracts.py` определяет интерфейс сервиса Wave Link и модели каналов,
-  миксов и физических выходов. Каждое действие получает через `ActionDependencies`
-  общий сервис и отправителя команд из `ApplicationContext.stream_dock`.
+- `contracts.py` определяет `ActionDependencies` и сохраняет старые пути
+  импорта моделей из `domain.models` и интерфейса из `application.ports`.
+  Действия получают общий сервис и отправителя из `ApplicationContext.stream_dock`.
 - `actions/` содержит реализации действий. При импорте пакета декораторы
   `@register_action(..., settings_codec=...)` связывают UUID из манифеста
   с классами и кодеками настроек в `ACTION_REGISTRY`.
-- `wave_link.py` работает с [`wavelink-adapter` 0.2.0](https://github.com/Nekit678/WaveLinkAdapter/tree/v0.2.0)
+- `infrastructure/wave_link/` работает с [`wavelink-adapter` 0.2.0](https://github.com/Nekit678/WaveLinkAdapter/tree/v0.2.0)
   в фоновом цикле событий. Для каждой попытки подключения `WaveLinkService`
   создаёт `WaveLinkAdapter(auto_reconnect=False)`. После `start()` сервис ждёт
   `api.wait_until_ready()`, запрашивает каналы, миксы и физические выходы через
   `WaveLinkAPI` и подписывается на нужные индикаторы. При разрыве связи сервис
-  останавливает адаптер и повторяет эти шаги с новым экземпляром.
+  останавливает адаптер и повторяет эти шаги с новым экземпляром. Импорт
+  `WaveLinkService` из `wave_link.py` сохранён для совместимости.
 
 В тестах создавайте действия через `ACTION_REGISTRY.create()`, чтобы применялся
 кодек зарегистрированного UUID. Для проверки команд используется
@@ -169,19 +180,19 @@ Workflow Release сверяет тег с версией проекта, соб�
 com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
 src/wave_link_plugin/             Python-пакет
 src/wave_link_plugin/actions/     реализации действий
-src/wave_link_plugin_next/        новая реализация плагина
+src/wave_link_plugin/application/ сценарии управления и интерфейс сервиса
+src/wave_link_plugin/domain/      модели и правила изменения громкости
+src/wave_link_plugin/infrastructure/ сессии Wave Link, снимки и подписки
+src/wave_link_plugin/presentation/ изображения и списки Property Inspector
 tests/                            автоматические проверки
 scripts/                          упаковка релиза и служебные сценарии
 .github/workflows/                CI и публикация GitHub Releases
 build.spec                        конфигурация PyInstaller
 ```
 
-### Модели новой реализации
+### Модели
 
-Пакет `wave_link_plugin_next` развивается отдельно. Точка входа CLI и сборка
-Windows по-прежнему используют `wave_link_plugin`.
-
-[Модели Domain](../src/wave_link_plugin_next/domain/models.py) зависят только
+[Модели Domain](../src/wave_link_plugin/domain/models.py) зависят только
 от стандартной библиотеки. Каждый снимок хранит громкость от 0 до 1 включительно
 и независимый флаг `is_muted`. Для изменения снимка используйте `dataclasses.replace`.
 
@@ -193,7 +204,7 @@ Windows по-прежнему используют `wave_link_plugin`.
 
 ### Расчёт громкости
 
-[Модуль levels.py](../src/wave_link_plugin_next/domain/levels.py) использует одну
+[Модуль levels.py](../src/wave_link_plugin/domain/levels.py) использует одну
 шкалу для всех четырёх целей. `validate_level` принимает громкость от 0 до 1,
 `validate_fade_seconds` — время от 0 до 5 секунд, `validate_adjustment` — поправку
 от −1 до 1. `adjust_level` прибавляет поправку и ограничивает результат диапазоном громкости.
@@ -204,20 +215,20 @@ Windows по-прежнему используют `wave_link_plugin`.
 всегда содержит точное целевое значение. Ожидание и запись выполняет вызывающий код.
 
 ```python
-from wave_link_plugin_next.domain.levels import adjust_level, fade_steps
+from wave_link_plugin.domain.levels import adjust_level, fade_steps
 
 assert adjust_level(0.98, 0.05) == 1.0
 assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 ```
 
-### Прикладной слой новой реализации
+### Прикладной слой
 
-[WaveLinkPort](../src/wave_link_plugin_next/application/ports.py) описывает общий
+[WaveLinkPort](../src/wave_link_plugin/application/ports.py) описывает общий
 сервис для действий. Свойства `channels`, `mixes` и `outputs` возвращают последние
 снимки. Запросы обновления и команды управления возвращают `concurrent.futures.Future`.
 У снимков и показаний индикаторов отдельные подписчики.
 
-[Функции выбора](../src/wave_link_plugin_next/application/selection.py) принимают
+[Функции выбора](../src/wave_link_plugin/application/selection.py) принимают
 снимок и сохранённые идентификаторы. Результат содержит выбранные объекты,
 идентификаторы и признак `available`. Действие сохраняет дополненные идентификаторы
 и отправляет команду только для доступной цели. Если полностью заданная цель
@@ -226,7 +237,7 @@ assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 первый доступный выход.
 
 Для каждого цикла событий сервиса создайте один экземпляр
-[`LevelControls`](../src/wave_link_plugin_next/application/controls.py).
+[`LevelControls`](../src/wave_link_plugin/application/controls.py).
 Команды `toggle_mute`, `set_level` и `adjust_level` принимают ключ цели и две
 асинхронные функции. `read()` запрашивает актуальное состояние после захвата
 блокировки. `write(value)` записывает значение, после подтверждения публикует
@@ -242,56 +253,66 @@ assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 Новая корректная команда отменяет плавный переход для того же ключа до ожидания
 блокировки. Команды для разных ключей выполняются независимо.
 
-### Инфраструктура новой реализации
+### Инфраструктура
 
-[`WaveLinkService`](../src/wave_link_plugin_next/infrastructure/wave_link/service.py)
+[`WaveLinkService`](../src/wave_link_plugin/infrastructure/wave_link/service.py)
 реализует `WaveLinkPort`. Один сервис обслуживает все действия. Метод `start()`
 запускает фоновый поток с циклом `asyncio` и общим `LevelControls`. Метод `stop()`
 отменяет незавершённые операции и ожидание готовности, закрывает адаптер
 и завершает цикл.
 
-[`WaveLinkConnection`](../src/wave_link_plugin_next/infrastructure/wave_link/connection.py)
+[`WaveLinkConnection`](../src/wave_link_plugin/infrastructure/wave_link/connection.py)
 создаёт для каждой сессии `WaveLinkAdapter(auto_reconnect=False)`. После
 `wait_until_ready()` сервис загружает миксы, каналы и физические выходы.
-Если первый запрос выходов завершается ошибкой, сервис повторяет его отдельно.
+Каналами и миксами можно управлять уже во время первого запроса выходов.
+При ошибке сервис повторяет этот запрос отдельно.
 После разрыва связи новая сессия восстанавливает снимки и подписки.
 Команда остаётся привязана к сессии, в которой прочитана её цель.
 
-[`mapping.py`](../src/wave_link_plugin_next/infrastructure/wave_link/mapping.py)
+[`mapping.py`](../src/wave_link_plugin/infrastructure/wave_link/mapping.py)
 преобразует данные адаптера в модели Domain. После успешной записи сервис
 использует значение из ответа Wave Link. Если ответ содержит только подтверждение
 без значения, сервис применяет отправленное значение.
-[`WaveLinkState`](../src/wave_link_plugin_next/infrastructure/wave_link/state.py)
+[`WaveLinkState`](../src/wave_link_plugin/infrastructure/wave_link/state.py)
 обновляет связанные снимки миксов и каналов под общей блокировкой и вызывает
 слушателей после её освобождения. Обработчик одного слушателя может завершиться
-с ошибкой без прерывания доставки остальным.
+с ошибкой без прерывания доставки остальным. Сервис учитывает порядок начала
+запросов, событий и подтверждений. Запоздалый ответ сохраняет более свежие
+изменения для каждого затронутого объекта. При частичном обновлении устройства
+сервис сравнивает его с предыдущим снимком адаптера, чтобы изменения одного
+выхода не затёрли подтверждённые значения другого.
 
-[`MeterSubscriptionManager`](../src/wave_link_plugin_next/infrastructure/wave_link/meter_subscriptions.py)
+[`MeterSubscriptionManager`](../src/wave_link_plugin/infrastructure/wave_link/meter_subscriptions.py)
 отслеживает подтверждённые подписки в пределах одной сессии. Первый слушатель
 включает все доступные индикаторы своего вида, удаление последнего отключает их.
-Показания индикаторов передаются отдельно от снимков громкости.
+Для каждого вида индикаторов есть отдельная фоновая задача. Она повторяет
+неподтверждённые подписки и отписки после задержки. Команды управления звуком
+выполняются независимо от этих задач.
 
-### Отображение в новой реализации
+### Отображение
 
-Пакет `wave_link_plugin_next.presentation` использует только Domain и стандартную
+Пакет `wave_link_plugin.presentation` использует только Domain и стандартную
 библиотеку. Действие передаёт объекты, выбранные в Application, в функции
-[`channel_target`, `mix_target` или `output_target`](../src/wave_link_plugin_next/presentation/feedback.py).
+[`channel_target`, `mix_target` или `output_target`](../src/wave_link_plugin/presentation/feedback.py).
 Результат содержит состояние кнопки `state`, ключ индикатора `meter_key` и данные
 для изображения. Для канала целиком передайте `all_mixes=True`. Если выбранный
 микс исчез, ключ индикатора равен `None`, поэтому показания всего канала
-не попадут на экран недоступного микса.
+не попадут на экран недоступного микса. На кнопке появляется надпись
+`Unavailable`. При смене устройства действие сбрасывает шкалу даже при одинаковом
+`outputId`. Дальнейшие показания Wave Link адресует только по `outputId`.
+Для команд громкости и отключения звука всегда используется пара идентификаторов.
 
 `key_feedback` формирует подпись кнопки. `display_feedback` выбирает шкалу
 энкодера или Touch Bar. В совмещённом режиме `volume_preview=True` временно
 переключает энкодер на громкость, а Touch Bar показывает сигнал и громкость
 одновременно. Действие управляет таймером и хранит последний `cache_key` отдельно
-для каждого контекста. Если ключ изменился, [рендерер](../src/wave_link_plugin_next/presentation/rendering.py)
+для каждого контекста. Если ключ изменился, [рендерер](../src/wave_link_plugin/presentation/rendering.py)
 создаёт SVG в виде строки `data:image/svg+xml;base64,...`.
 
 ```python
-from wave_link_plugin_next.domain.models import MixState
-from wave_link_plugin_next.presentation.feedback import display_feedback, mix_target
-from wave_link_plugin_next.presentation.rendering import render_display_image
+from wave_link_plugin.domain.models import MixState
+from wave_link_plugin.presentation.feedback import display_feedback, mix_target
+from wave_link_plugin.presentation.rendering import render_display_image
 
 target = mix_target(MixState("stream", "Stream", 0.75, False))
 feedback = display_feedback(target, level_meter=0.4, touchbar=True)
@@ -300,22 +321,22 @@ assert feedback.touchbar_mode == "combined"
 assert image.startswith("data:image/svg+xml;base64,")
 ```
 
-[`inspector.py`](../src/wave_link_plugin_next/presentation/inspector.py) формирует
+[`inspector.py`](../src/wave_link_plugin/presentation/inspector.py) формирует
 списки каналов, миксов и выходов для Property Inspector. В сообщении сохраняются
 выбранные идентификаторы, даже если цель пропала. Изменения громкости и сигнала
 не меняют список. Кодирование ответа, проверка видимости панели и отправка
 через SDK остаются в Actions.
 
-### Действия и сборка приложения в новой реализации
+### Действия и сборка приложения
 
-[`wave_link_plugin_next.bootstrap.build_application()`](../src/wave_link_plugin_next/bootstrap.py)
+[`wave_link_plugin.bootstrap.build_application()`](../src/wave_link_plugin/bootstrap.py)
 создаёт приложение SDK с собственным реестром и одним общим `WaveLinkService`.
-При импорте `bootstrap` пакет [`actions`](../src/wave_link_plugin_next/actions/)
+При импорте `bootstrap` пакет [`actions`](../src/wave_link_plugin/actions/)
 регистрирует Channel Level, Mix Level и Output Level с UUID из манифеста.
 Каждый экземпляр действия получает через `ActionDependencies` отправителя SDK
 и сервис с интерфейсом `WaveLinkPort`.
 
-[`LevelControlAction`](../src/wave_link_plugin_next/actions/level_control.py)
+[`LevelControlAction`](../src/wave_link_plugin/actions/level_control.py)
 хранит подписки, таймер показа громкости, последний SVG и состояние панели
 настроек отдельно для каждого `context`. При `willAppear` действие применяет
 текущий снимок и запрашивает обновление. При `willDisappear` оно снимает

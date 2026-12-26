@@ -5,14 +5,14 @@ import unittest
 from dataclasses import replace
 from xml.etree import ElementTree
 
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     LevelControlType,
     MixState,
     OutputState,
 )
-from wave_link_plugin_next.presentation.feedback import (
+from wave_link_plugin.presentation.feedback import (
     LevelControlStyle,
     channel_target,
     display_feedback,
@@ -20,7 +20,7 @@ from wave_link_plugin_next.presentation.feedback import (
     mix_target,
     output_target,
 )
-from wave_link_plugin_next.presentation.rendering import render_display_image, render_key_image
+from wave_link_plugin.presentation.rendering import render_display_image, render_key_image
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
@@ -120,9 +120,16 @@ class RenderingTests(unittest.TestCase):
                 key = svg(render_key_image(key_feedback(target)))
                 screen = svg(render_display_image(display_feedback(target, touchbar=True)))
                 self.assertEqual(key.get(marker), "true")
+                self.assertIn("Unavailable", [text.text for text in key.iterfind(".//{*}text")])
                 self.assertEqual(screen.get(marker), "true")
                 self.assertEqual(key.findtext("{*}text"), "0%")
                 self.assertEqual(screen.get("data-touchbar"), "true")
+
+    def test_muted_silent_output_is_not_labelled_unavailable(self) -> None:
+        target = output_target(replace(self.output, is_muted=True, level=0.0))
+        key = svg(render_key_image(key_feedback(target)))
+        self.assertNotIn("Unavailable", [text.text for text in key.iterfind(".//{*}text")])
+        self.assertEqual(key.findtext("{*}text"), "0%")
 
     def test_invalid_xml_characters_in_device_names_cannot_break_the_display(self) -> None:
         target = output_target(replace(self.output, name="A\x00B\ud800C\uffffD"))

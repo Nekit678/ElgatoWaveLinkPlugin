@@ -4,8 +4,8 @@ import unittest
 
 from wavelink_adapter import Channel, ChannelMix, ImageInfo, MeterEntry, Mix, Output, OutputDevice
 
-from wave_link_plugin_next.domain.models import ChannelMixState, ChannelState, MixState, OutputState
-from wave_link_plugin_next.infrastructure.wave_link.mapping import (
+from wave_link_plugin.domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from wave_link_plugin.infrastructure.wave_link.mapping import (
     channel_state,
     meter_level,
     mix_state,

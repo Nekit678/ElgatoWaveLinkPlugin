@@ -17,9 +17,9 @@ from wavelink_adapter import (
 )
 
 from tests.wave_link_fakes import FakeWaveLinkAdapter
-from wave_link_plugin_next.application.ports import WaveLinkPort
-from wave_link_plugin_next.domain.models import ChannelState, MixState, OutputState
-from wave_link_plugin_next.infrastructure.wave_link.service import WaveLinkService
+from wave_link_plugin.application.ports import WaveLinkPort
+from wave_link_plugin.domain.models import ChannelState, MixState, OutputState
+from wave_link_plugin.infrastructure.wave_link.service import WaveLinkService
 
 
 class WaveLinkServiceCommandTests(unittest.TestCase):

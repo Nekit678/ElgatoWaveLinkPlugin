@@ -18,12 +18,12 @@ from wavelink_adapter import (
 )
 
 from tests.wave_link_fakes import FakeWaveLinkAdapter
-from wave_link_plugin_next.domain.models import ChannelState, MixState
-from wave_link_plugin_next.infrastructure.wave_link.connection import WaveLinkConnection
-from wave_link_plugin_next.infrastructure.wave_link.service import WaveLinkService
-from wave_link_plugin_next.infrastructure.wave_link.state import WaveLinkState
+from wave_link_plugin.domain.models import ChannelState, MixState
+from wave_link_plugin.infrastructure.wave_link.connection import WaveLinkConnection
+from wave_link_plugin.infrastructure.wave_link.service import WaveLinkService
+from wave_link_plugin.infrastructure.wave_link.state import WaveLinkState
 
-LOGGER = "wave_link_plugin_next.infrastructure.wave_link"
+LOGGER = "wave_link_plugin.infrastructure.wave_link"
 
 
 class WaveLinkEventsTests(unittest.IsolatedAsyncioTestCase):
@@ -58,9 +58,11 @@ class WaveLinkEventsTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.handlers["mixesChanged"][0]([Mix(id="stream", name="Live")])
         self.assertEqual(self.state.channel("mic").mixes[0].name, "Live")
+        self.assertTrue(await asyncio.to_thread(self.api.wait_for_meter_subscription_count, 3))
         await self.handlers["channelChanged"][0](Channel(id="mic", name="Voice", level=0.5))
         await self.handlers["channelChanged"][0](Channel(id="remote:mic"))
         await self.handlers["mixChanged"][0](Mix(id="remote:stream"))
+        self.assertTrue(await asyncio.to_thread(self.api.wait_for_meter_subscription_count, 4))
 
         self.assertEqual(
             self.state.channels.current, (ChannelState("mic", "Voice", False, level=0.5),)
@@ -256,6 +258,99 @@ class WaveLinkLifecycleTests(unittest.TestCase):
         self.assertEqual(adapter.start_calls, 1)
         self.assertEqual(adapter.api.get_output_devices_calls, 2)
         self.assertEqual(adapter.api.get_channels_calls, 2)
+
+    def test_slow_initial_outputs_do_not_block_channel_and_mix_controls(self) -> None:
+        adapter = FakeWaveLinkAdapter()
+        service = WaveLinkService(client_factory=Mock(return_value=adapter))
+        pending = threading.Event()
+        stopped = threading.Event()
+
+        async def hold_outputs() -> None:
+            pending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with patch.object(adapter.api, "get_output_devices", hold_outputs):
+            service.start()
+            try:
+                self.assertTrue(pending.wait(timeout=1))
+                service.toggle_channel_mute("microphone").result(timeout=1)
+                service.set_mix_level("stream", 0.1).result(timeout=1)
+            finally:
+                service.stop()
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(adapter.api.mute_calls, [("microphone", True)])
+        self.assertEqual(adapter.api.master_mix_level_calls, [("stream", 0.1)])
+
+    def test_pending_meter_subscription_never_blocks_audio_commands(self) -> None:
+        adapter = FakeWaveLinkAdapter()
+        service = WaveLinkService(client_factory=Mock(return_value=adapter))
+        started = threading.Event()
+        cancelled = threading.Event()
+        subscribe = adapter.api.subscribe_level_meter
+
+        async def hold_hdmi(kind: str, target: str, enabled: bool, *, sub_id: str | None) -> None:
+            if target == "hdmi":
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            await subscribe(kind, target, enabled, sub_id=sub_id)
+
+        with patch.object(adapter.api, "subscribe_level_meter", hold_hdmi):
+            service.start()
+            try:
+                service.refresh_outputs().result(timeout=1)
+                service.add_output_meter_listener(Mock())
+                self.assertTrue(started.wait(timeout=1))
+                service.toggle_channel_mute("microphone").result(timeout=1)
+                service.set_output_level("nvidia", "hdmi", 0.2).result(timeout=1)
+                self.assertFalse(cancelled.is_set())
+            finally:
+                service.stop()
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(adapter.api.mute_calls, [("microphone", True)])
+        self.assertEqual(adapter.api.output_level_calls, [("nvidia", "hdmi", 0.2)])
+
+    def test_failed_subscribe_and_unsubscribe_retry_without_a_snapshot_change(self) -> None:
+        adapter = FakeWaveLinkAdapter()
+        service = WaveLinkService(client_factory=Mock(return_value=adapter), retry_delay=0.01)
+        listener = Mock()
+        subscribe = adapter.api.subscribe_level_meter
+        failures = {True, False}
+
+        async def fail_once(kind: str, target: str, enabled: bool, *, sub_id: str | None) -> None:
+            if target == "monitor" and enabled in failures:
+                failures.remove(enabled)
+                raise TimeoutError("temporary subscription failure")
+            await subscribe(kind, target, enabled, sub_id=sub_id)
+
+        with (
+            patch.object(adapter.api, "subscribe_level_meter", fail_once),
+            self.assertLogs(LOGGER, "WARNING") as logs,
+        ):
+            service.start()
+            try:
+                service.refresh_outputs().result(timeout=1)
+                service.add_mix_meter_listener(listener)
+                self.assertTrue(adapter.api.wait_for_meter_subscription_count(2))
+                service.remove_mix_meter_listener(listener)
+                self.assertTrue(adapter.api.wait_for_meter_subscription_count(4))
+            finally:
+                service.stop()
+        self.assertEqual(len(logs.records), 2)
+        self.assertEqual(
+            adapter.api.meter_subscription_calls,
+            [
+                ("mix", "stream", True, None),
+                ("mix", "monitor", True, None),
+                ("mix", "stream", False, None),
+                ("mix", "monitor", False, None),
+            ],
+        )
 
     def test_disconnect_during_a_fade_does_not_replay_it_on_a_new_session(self) -> None:
         first, second = FakeWaveLinkAdapter(), FakeWaveLinkAdapter()

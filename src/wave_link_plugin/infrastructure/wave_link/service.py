@@ -48,7 +48,7 @@ class _Control(Generic[_State]):
     _session: WaveLinkSession = field(init=False)
 
     async def read(self, connection: WaveLinkConnection) -> _State:
-        self._session = await connection.connect()
+        self._session = await connection.ensure_session()
         await self.refresh(self._session)
         return self.current()
 
@@ -224,7 +224,7 @@ class WaveLinkService(WaveLinkPort):
         return self._submit(lambda: self._refresh(WaveLinkSession.refresh_outputs))
 
     async def _refresh(self, refresh: Callable[[WaveLinkSession], Awaitable[_T]]) -> _T:
-        return await refresh(await self._connection.connect())
+        return await refresh(await self._connection.ensure_session())
 
     def _toggle(self, control: _Control[_State]) -> Future[_State]:
         return self._submit(

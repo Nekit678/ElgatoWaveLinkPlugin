@@ -11,6 +11,7 @@ from mirabox_sdk import (
     DialDownEvent,
     DialRotateEvent,
     JsonCodecDecodeError,
+    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     TouchTapEvent,
@@ -100,7 +101,7 @@ class FakeWaveLinkService:
 
 class MixLevelSettingsCodecTests(unittest.TestCase):
     def test_decodes_and_encodes_all_control_modes(self) -> None:
-        wire_settings = {
+        wire_settings: JsonObject = {
             "mixId": "monitor",
             "type": "adjust",
             "set": 0.4,
@@ -127,14 +128,15 @@ class MixLevelSettingsCodecTests(unittest.TestCase):
         self.assertEqual(MIX_LEVEL_SETTINGS_CODEC.encode(settings), wire_settings)
 
     def test_rejects_invalid_control_settings_at_the_wire_boundary(self) -> None:
-        for wire_settings, expected_path in (
+        invalid_settings: tuple[tuple[JsonObject, tuple[str]], ...] = (
             ({"mixId": 1}, ("mixId",)),
             ({"type": "volume"}, ("type",)),
             ({"set": 1.1}, ("set",)),
             ({"fading": -0.1}, ("fading",)),
             ({"adjust": 0.11}, ("adjust",)),
             ({"style": "meter"}, ("style",)),
-        ):
+        )
+        for wire_settings, expected_path in invalid_settings:
             with self.subTest(settings=wire_settings):
                 with self.assertRaises(JsonCodecDecodeError) as raised:
                     MIX_LEVEL_SETTINGS_CODEC.decode(wire_settings)

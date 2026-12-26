@@ -3,14 +3,14 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from wave_link_plugin_next.domain.models import (
+from wave_link_plugin.domain.models import (
     ChannelMixState,
     ChannelState,
     LevelControlType,
     MixState,
     OutputState,
 )
-from wave_link_plugin_next.presentation.feedback import (
+from wave_link_plugin.presentation.feedback import (
     LevelControlStyle,
     channel_target,
     display_feedback,

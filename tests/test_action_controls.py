@@ -23,10 +23,10 @@ from mirabox_sdk import (
 )
 from mirabox_sdk.testing import FakeStreamDockSender
 
-from wave_link_plugin_next.application.ports import WaveLinkPort
-from wave_link_plugin_next.bootstrap import ACTION_REGISTRY
-from wave_link_plugin_next.contracts import ActionDependencies
-from wave_link_plugin_next.domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from wave_link_plugin.application.ports import WaveLinkPort
+from wave_link_plugin.bootstrap import ACTION_REGISTRY
+from wave_link_plugin.contracts import ActionDependencies
+from wave_link_plugin.domain.models import ChannelMixState, ChannelState, MixState, OutputState
 
 _Action = Action[Any, ActionDependencies]
 
@@ -160,6 +160,28 @@ class ActionControlsTests(unittest.TestCase):
         self.press(action)
         self.service.toggle_output_mute.assert_called_once_with("dock", "line")
 
+    def test_switching_devices_resets_the_meter_even_with_the_same_output_id(self) -> None:
+        dock = self.service.outputs[0]
+        usb = replace(dock, device_id="usb", name="USB Headphones")
+        self.service.outputs = (dock, usb)
+        action = self.appear(
+            "output-level", {"outputDeviceId": "dock", "outputId": "phones"}, Controller.KNOB
+        )
+        meter = self.service.add_output_meter_listener.call_args.args[0]
+        meter("phones", 0.9)
+        self.assertIn('data-scale-value="90"', self.images()[-1])
+
+        action.update_settings_from_wire({"outputDeviceId": "usb", "outputId": "phones"})
+        action.on_did_receive_settings(
+            DidReceiveSettingsEvent(**event_fields(action), is_in_multi_action=False)
+        )
+        self.assertIn(">USB Headphones</text>", self.images()[-1])
+        self.assertIn('data-scale-value="0"', self.images()[-1])
+        meter("phones", 0.4)
+        self.assertIn('data-scale-value="40"', self.images()[-1])
+        self.press(action)
+        self.service.toggle_output_mute.assert_called_once_with("usb", "phones")
+
     def test_independent_contexts_filter_meters_and_ignore_duplicate_snapshots(self) -> None:
         first = self.appear("channel-control", {"mixId": "all"}, Controller.SECONDARY_SCREEN)
         second = self.appear("channel-control", {"type": "set"}, Controller.ENCODER, context="dial")
@@ -179,7 +201,7 @@ class ActionControlsTests(unittest.TestCase):
             self.service.toggle_channel_mix_mute.call_args_list, [call("mic", "stream")] * 2
         )
 
-    @patch("wave_link_plugin_next.actions.level_control.Timer")
+    @patch("wave_link_plugin.actions.level_control.Timer")
     def test_encoder_rotation_caps_steps_and_only_latest_timer_restores_meter(
         self, timer: Mock
     ) -> None:
@@ -202,7 +224,7 @@ class ActionControlsTests(unittest.TestCase):
         current.args[1](*current.kwargs["args"])
         self.assertIn('data-scale-value="73"', self.images()[-1])
 
-    @patch("wave_link_plugin_next.actions.level_control.Timer")
+    @patch("wave_link_plugin.actions.level_control.Timer")
     def test_disappearance_releases_listeners_and_ignores_late_callbacks(self, timer: Mock) -> None:
         pending: Future[OutputState] = Future()
         self.service.adjust_output_level.return_value = pending
@@ -219,7 +241,7 @@ class ActionControlsTests(unittest.TestCase):
         timer.call_args.args[1](*timer.call_args.kwargs["args"])
         snapshot(())
         meter("phones", 0.55)
-        with self.assertLogs("wave_link_plugin_next.actions", "WARNING"):
+        with self.assertLogs("wave_link_plugin.actions", "WARNING"):
             pending.set_exception(ConnectionError("offline"))
         self.assertEqual(self.sender.messages, before)
 

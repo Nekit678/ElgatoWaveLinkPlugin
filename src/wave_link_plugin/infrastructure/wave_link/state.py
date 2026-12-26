@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from dataclasses import replace
+from itertools import count
 from typing import Generic, ParamSpec, TypeVar
 
 from ...domain.models import ChannelMixState, ChannelState, MixState, OutputState
@@ -59,10 +60,43 @@ class MeterListeners(Generic[_P]):
 class Snapshot(Generic[_T]):
     """Keep the current collection and its subscribers under the same lock."""
 
-    def __init__(self, lock: threading.RLock) -> None:
+    def __init__(self, lock: threading.RLock, key: Callable[[_T], Hashable]) -> None:
         self._lock = lock
+        self._key = key
         self._items: tuple[_T, ...] = ()
         self._listeners: set[Callable[[tuple[_T, ...]], None]] = set()
+        # Only the service loop orders reads, events and confirmed writes.
+        self._order = count(1)
+        self._last_full = 0
+        self._changes: dict[Hashable, int] = {}
+
+    def begin_read(self) -> int:
+        return next(self._order)
+
+    def reconcile(self, items: tuple[_T, ...], read: int | None = None) -> tuple[_T, ...] | None:
+        """A newer full snapshot supersedes a read. Partial changes only win by key."""
+        order = next(self._order) if read is None else read
+        if order < self._last_full:
+            return None
+        self._last_full = order
+        self._changes = {key: when for key, when in self._changes.items() if when > order}
+        if not self._changes:
+            return items
+        merged = {self._key(item): item for item in items}
+        for item in self.current:
+            key = self._key(item)
+            if key in self._changes:
+                merged[key] = item
+        return tuple(merged.values())
+
+    def patched(self, changes: tuple[_T, ...]) -> tuple[_T, ...]:
+        merged = {self._key(item): item for item in self.current}
+        order = next(self._order)
+        for item in changes:
+            key = self._key(item)
+            self._changes[key] = order
+            merged[key] = item
+        return tuple(merged.values())
 
     @property
     def current(self) -> tuple[_T, ...]:
@@ -97,14 +131,21 @@ class WaveLinkState:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self.channels = Snapshot[ChannelState](self._lock)
-        self.mixes = Snapshot[MixState](self._lock)
-        self.outputs = Snapshot[OutputState](self._lock)
+        self.channels = Snapshot[ChannelState](self._lock, lambda item: item.id)
+        self.mixes = Snapshot[MixState](self._lock, lambda item: item.id)
+        self.outputs = Snapshot[OutputState](
+            self._lock, lambda item: (item.device_id, item.output_id)
+        )
         self.channel_meters = MeterListeners[[str, str | None, float]]()
         self.mix_meters = MeterListeners[[str, float]]()
         self.output_meters = MeterListeners[[str, float]]()
 
-    def replace_mixes(self, mixes: tuple[MixState, ...]) -> None:
+    def replace_mixes(self, mixes: tuple[MixState, ...], read: int | None = None) -> None:
+        updated = self.mixes.reconcile(mixes, read)
+        if updated is not None:
+            self._publish_mixes(updated)
+
+    def _publish_mixes(self, mixes: tuple[MixState, ...]) -> None:
         metadata = {mix.id: mix for mix in mixes}
         current = self.channels.current
         channels = tuple(
@@ -122,22 +163,19 @@ class WaveLinkState:
             send_channels()
 
     def update_channel(self, channel: ChannelState) -> None:
-        channels = {item.id: item for item in self.channels.current}
-        channels[channel.id] = channel
-        self.channels.publish(tuple(channels.values()))
+        self.channels.publish(self.channels.patched((channel,)))
 
     def update_mix(self, mix: MixState) -> None:
-        mixes = {item.id: item for item in self.mixes.current}
-        previous = mixes.get(mix.id)
-        mixes[mix.id] = mix
+        previous = next((item for item in self.mixes.current if item.id == mix.id), None)
+        mixes = self.mixes.patched((mix,))
         if previous is not None and (previous.name, previous.image, previous.image_name) == (
             mix.name,
             mix.image,
             mix.image_name,
         ):
-            self.mixes.publish(tuple(mixes.values()))
+            self.mixes.publish(mixes)
         else:
-            self.replace_mixes(tuple(mixes.values()))
+            self._publish_mixes(mixes)
 
     def update_channel_mix(self, channel_id: str, mix: ChannelMixState) -> None:
         channel = self.channel(channel_id)
@@ -148,10 +186,7 @@ class WaveLinkState:
         self.merge_outputs((output,))
 
     def merge_outputs(self, updated: tuple[OutputState, ...]) -> None:
-        outputs = {(item.device_id, item.output_id): item for item in self.outputs.current}
-        for item in updated:
-            outputs[item.device_id, item.output_id] = item
-        self.outputs.publish(tuple(outputs.values()))
+        self.outputs.publish(self.outputs.patched(updated))
 
     def channel(self, channel_id: str) -> ChannelState:
         for channel in self.channels.current:
