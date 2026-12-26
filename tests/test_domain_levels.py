@@ -5,6 +5,7 @@ import unittest
 from wave_link_plugin_next.domain.levels import (
     adjust_level,
     fade_steps,
+    validate_adjustment,
     validate_fade_seconds,
     validate_level,
 )
@@ -14,6 +15,8 @@ class LevelValidationTests(unittest.TestCase):
     def test_accepts_inclusive_bounds(self) -> None:
         self.assertEqual(validate_level(0), 0.0)
         self.assertEqual(validate_level(1), 1.0)
+        self.assertEqual(validate_adjustment(-1), -1.0)
+        self.assertEqual(validate_adjustment(1), 1.0)
         self.assertEqual(validate_fade_seconds(0), 0.0)
         self.assertEqual(validate_fade_seconds(5), 5.0)
 
@@ -24,7 +27,7 @@ class LevelValidationTests(unittest.TestCase):
             self.assertRaises(ValueError, validate_fade_seconds, duration)
 
     def test_rejects_non_numbers_and_non_finite_numbers(self) -> None:
-        for validate in (validate_level, validate_fade_seconds):
+        for validate in (validate_level, validate_adjustment, validate_fade_seconds):
             for value in (True, False, "0.5", None):
                 with self.subTest(validate=validate.__name__, value=value):
                     self.assertRaises(TypeError, validate, value)

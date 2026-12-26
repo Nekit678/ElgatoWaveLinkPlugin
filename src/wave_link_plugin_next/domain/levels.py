@@ -25,10 +25,15 @@ def validate_fade_seconds(value: float) -> float:
     return _number_in_range(value, "fade_seconds", 0.0, 5.0)
 
 
+def validate_adjustment(value: float) -> float:
+    """Return a signed change of up to one full scale."""
+    return _number_in_range(value, "adjustment", -1.0, 1.0)
+
+
 def adjust_level(current: float, adjustment: float) -> float:
     """Apply a signed change of up to one full scale and clamp the result."""
     current = validate_level(current)
-    adjustment = _number_in_range(adjustment, "adjustment", -1.0, 1.0)
+    adjustment = validate_adjustment(adjustment)
     return max(0.0, min(1.0, current + adjustment))
 
 
