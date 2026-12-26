@@ -305,3 +305,35 @@ assert image.startswith("data:image/svg+xml;base64,")
 выбранные идентификаторы, даже если цель пропала. Изменения громкости и сигнала
 не меняют список. Кодирование ответа, проверка видимости панели и отправка
 через SDK остаются в Actions.
+
+### Действия и сборка приложения в новой реализации
+
+[`wave_link_plugin_next.bootstrap.build_application()`](../src/wave_link_plugin_next/bootstrap.py)
+создаёт приложение SDK с собственным реестром и одним общим `WaveLinkService`.
+При импорте `bootstrap` пакет [`actions`](../src/wave_link_plugin_next/actions/)
+регистрирует Channel Level, Mix Level и Output Level с UUID из манифеста.
+Каждый экземпляр действия получает через `ActionDependencies` отправителя SDK
+и сервис с интерфейсом `WaveLinkPort`.
+
+[`LevelControlAction`](../src/wave_link_plugin_next/actions/level_control.py)
+хранит подписки, таймер показа громкости, последний SVG и состояние панели
+настроек отдельно для каждого `context`. При `willAppear` действие применяет
+текущий снимок и запрашивает обновление. При `willDisappear` оно снимает
+подписки и отменяет таймер. Явный запрос открытой панели всегда получает
+ответ. Фоновые обновления отправляются только при изменении списка или выбора.
+
+Кодеки в `*_models.py` проверяют настройки и сообщения SDK. Действия передают
+снимки и сохранённые идентификаторы в Application, а выбранные объекты в
+Presentation. Если цель недоступна, действие сохраняет её идентификаторы,
+показывает предупреждение при попытке управления и запрашивает свежий снимок.
+
+Проверить действия без подключения к устройству можно из корня проекта.
+
+```powershell
+python -m unittest tests.test_action_codecs tests.test_action_controls tests.test_action_inspector tests.test_action_integration
+```
+
+[Интеграционные тесты](../tests/test_action_integration.py) используют
+`StreamDockHarness` и настоящий сервис с тестовым адаптером. Один из сценариев
+проверяет, как вторая кнопка прерывает переход первой и обе получают
+подтверждённое состояние микса.
