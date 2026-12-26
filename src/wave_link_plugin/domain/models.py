@@ -4,10 +4,44 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from .levels import validate_level
 
 ALL_MIX_ID = "all"
+ALL_SOUNDS = "all"
+UNCATEGORIZED = "uncategorized"
+
+
+class SoundboardMode(StrEnum):
+    PLAY = "play"
+    SHUFFLE = "shuffle"
+
+
+@dataclass(frozen=True, slots=True)
+class SoundState:
+    id: str
+    name: str
+    category_id: str | None = None
+    image: str | None = None
+    is_playing: bool = False
+    progress: float | None = None
+    is_user_image: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SoundCategoryState:
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class SoundboardState:
+    """An empty library is distinct from a missing or unsupported connection."""
+
+    status: Literal["loading", "ready", "unsupported", "error"] = "loading"
+    sounds: tuple[SoundState, ...] = ()
+    categories: tuple[SoundCategoryState, ...] = ()
 
 
 class LevelControlType(StrEnum):

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Wave Link Soundboard</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+      }
+
+      body {
+        margin: 16px;
+        color: #e8e8e8;
+        background: #2d2d2d;
+      }
+
+      .field {
+        display: grid;
+        grid-template-columns: 88px minmax(0, 1fr);
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 12px;
+        font-size: 13px;
+      }
+
+      select {
+        width: 100%;
+        padding: 7px 9px;
+        color: inherit;
+        border: 1px solid #555;
+        border-radius: 4px;
+        background: #3a3a3a;
+      }
+
+      select:disabled {
+        color: #999;
+      }
+
+      .segmented-control {
+        display: flex;
+        overflow: hidden;
+        border-radius: 4px;
+        background: #3a3a3a;
+      }
+
+      .segmented-control input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .segmented-control label {
+        flex: 1;
+        padding: 8px 6px;
+        text-align: center;
+        cursor: pointer;
+      }
+
+      .segmented-control input:checked + label {
+        color: #fff;
+        background: #087dea;
+      }
+
+      .segmented-control input:focus-visible + label,
+      select:focus-visible {
+        outline: 2px solid #008cff;
+        outline-offset: -2px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      #status {
+        margin-top: 14px;
+        color: #aaa;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="field">
+      <span>Mode:</span>
+      <div class="segmented-control" role="radiogroup" aria-label="Playback mode">
+        <input id="mode-play" type="radio" name="mode" value="play" checked>
+        <label for="mode-play">Play</label>
+        <input id="mode-shuffle" type="radio" name="mode" value="shuffle">
+        <label for="mode-shuffle">Shuffle</label>
+      </div>
+    </div>
+    <div id="sound-field" class="field">
+      <label for="sound">Sound:</label>
+      <select id="sound" disabled></select>
+    </div>
+    <div id="category-field" class="field" hidden>
+      <label for="category">Category:</label>
+      <select id="category" disabled></select>
+    </div>
+    <div id="status" role="status">Start Wave Link 3.5 or later to load sounds.</div>
+    <script src="mirabox-sdk.js"></script>
+    <script src="connection.js"></script>
+    <script src="target-select.js"></script>
+    <script src="soundboard.js"></script>
+  </body>
+</html>

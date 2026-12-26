@@ -22,7 +22,7 @@ class PropertyInspectorTests(unittest.TestCase):
             self.skipTest("Chrome or Chromium is required to exercise the Property Inspector")
 
         script = Path(__file__).with_name("property_inspector.js").read_text(encoding="utf-8")
-        for action in ("channel-control", "mix-level", "output-level"):
+        for action in ("channel-control", "mix-level", "output-level", "soundboard"):
             with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 page = root / f"{action}.html"

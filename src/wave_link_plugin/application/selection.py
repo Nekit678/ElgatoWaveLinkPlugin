@@ -5,7 +5,55 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..domain.models import ALL_MIX_ID as ALL_MIX_ID
-from ..domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from ..domain.models import (
+    ALL_SOUNDS,
+    UNCATEGORIZED,
+    ChannelMixState,
+    ChannelState,
+    MixState,
+    OutputState,
+    SoundboardMode,
+    SoundboardState,
+    SoundCategoryState,
+    SoundState,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SoundboardSelection:
+    available: bool
+    sound: SoundState | None = None
+    category: SoundCategoryState | None = None
+
+
+def select_soundboard(
+    board: SoundboardState,
+    mode: SoundboardMode,
+    sound_id: str | None,
+    category_id: str,
+    shuffled_id: str | None = None,
+) -> SoundboardSelection:
+    """Keep Play bound to its ID and track only this key's last Shuffle result."""
+    if board.status != "ready":
+        return SoundboardSelection(False)
+    if mode is SoundboardMode.PLAY:
+        sound = next((s for s in board.sounds if sound_id is None or s.id == sound_id), None)
+        return SoundboardSelection(sound is not None, sound)
+
+    category = next((c for c in board.categories if c.id == category_id), None)
+    if category_id not in (ALL_SOUNDS, UNCATEGORIZED) and category is None:
+        return SoundboardSelection(False)
+
+    target = None if category_id == UNCATEGORIZED else category_id
+    available = False
+    for item in board.sounds:
+        if category_id == ALL_SOUNDS or item.category_id == target:
+            available = True
+            if item.id == shuffled_id and item.is_playing:
+                return SoundboardSelection(True, item, category)
+            if shuffled_id is None:
+                break
+    return SoundboardSelection(available, category=category)
 
 
 @dataclass(frozen=True, slots=True)

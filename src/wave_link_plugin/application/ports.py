@@ -7,11 +7,12 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from typing import Protocol
 
-from ..domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from ..domain.models import ChannelMixState, ChannelState, MixState, OutputState, SoundboardState
 
 ChannelListener = Callable[[tuple[ChannelState, ...]], None]
 MixListener = Callable[[tuple[MixState, ...]], None]
 OutputListener = Callable[[tuple[OutputState, ...]], None]
+SoundboardListener = Callable[[SoundboardState], None]
 
 # Meters report signal levels. Channel samples have no mix ID for the global channel.
 ChannelMeterListener = Callable[[str, str | None, float], None]
@@ -23,8 +24,8 @@ class WaveLinkPort(Protocol):
     """Provide immutable snapshots and non-blocking commands to all action contexts.
 
     Snapshot properties expose the latest known state. Refresh and control methods
-    return futures that resolve to the requested snapshot or confirmed target state.
-    A new command for the same target cancels any pending fade.
+    return futures that resolve to a snapshot, confirmed audio state or triggered
+    sound ID. A new level command for the same target cancels any pending fade.
     """
 
     @property
@@ -38,6 +39,25 @@ class WaveLinkPort(Protocol):
     @property
     @abstractmethod
     def outputs(self) -> tuple[OutputState, ...]: ...
+
+    @property
+    @abstractmethod
+    def soundboard(self) -> SoundboardState: ...
+
+    @abstractmethod
+    def add_soundboard_listener(self, listener: SoundboardListener) -> None: ...
+
+    @abstractmethod
+    def remove_soundboard_listener(self, listener: SoundboardListener) -> None: ...
+
+    @abstractmethod
+    def refresh_soundboard(self) -> Future[SoundboardState]: ...
+
+    @abstractmethod
+    def trigger_sound(self, sound_id: str) -> Future[str]: ...
+
+    @abstractmethod
+    def trigger_random_sound(self, category_id: str) -> Future[str]: ...
 
     @abstractmethod
     def start(self) -> None: ...

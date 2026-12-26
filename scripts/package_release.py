@@ -26,6 +26,7 @@ BUNDLE_FILES = (
 )
 REQUIRED_PLUGIN_MODULES = {
     "wave_link_plugin.actions.level_control",
+    "wave_link_plugin.actions.soundboard",
     "wave_link_plugin.application.controls",
     "wave_link_plugin.domain.levels",
     "wave_link_plugin.infrastructure.wave_link.service",

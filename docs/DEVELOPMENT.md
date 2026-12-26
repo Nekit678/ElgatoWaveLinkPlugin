@@ -111,7 +111,7 @@ Property Inspector загружает общий клиент `property-inspecto
 Поля настроек доступны после события `connected` и блокируются при разрыве связи. Через объект
 `MiraBoxPropertyInspector` сценарий отправляет запросы действию методом
 `sendToPlugin()` и сохраняет настройки методом `setSettings()`.
-На каждый запрос `getChannels`, `getMixes` или `getOutputs` открытый Property
+На каждый запрос `getChannels`, `getMixes`, `getOutputs` или `getSoundboard` открытый Property
 Inspector получает текущий список и выбранные значения. При фоновых обновлениях
 плагин отправляет эти данные только при изменениях.
 
@@ -193,7 +193,7 @@ build.spec                        конфигурация PyInstaller
 ### Модели
 
 [Модели Domain](../src/wave_link_plugin/domain/models.py) зависят только
-от стандартной библиотеки. Каждый снимок хранит громкость от 0 до 1 включительно
+от стандартной библиотеки. Каждый снимок регулятора хранит громкость от 0 до 1 включительно
 и независимый флаг `is_muted`. Для изменения снимка используйте `dataclasses.replace`.
 
 - `ChannelState` хранит общий уровень канала и упорядоченный кортеж `mixes`.
@@ -201,6 +201,8 @@ build.spec                        конфигурация PyInstaller
 - `ChannelMixState.id` указывает на микс. Уровень и флаг отключения звука
   относятся к этому каналу в миксе. Мастер-уровень самого микса хранит `MixState`.
 - `OutputState` определяет физический выход по паре `device_id` и `output_id`.
+- `SoundboardState` содержит статус загрузки, звуки, их обложки, состояние воспроизведения
+  и категории. При статусе `ready` библиотека может быть пустой.
 
 ### Расчёт громкости
 
@@ -224,7 +226,7 @@ assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 ### Прикладной слой
 
 [WaveLinkPort](../src/wave_link_plugin/application/ports.py) описывает общий
-сервис для действий. Свойства `channels`, `mixes` и `outputs` возвращают последние
+сервис для действий. Свойства `channels`, `mixes`, `outputs` и `soundboard` возвращают последние
 снимки. Запросы обновления и команды управления возвращают `concurrent.futures.Future`.
 У снимков и показаний индикаторов отдельные подписчики.
 
@@ -332,9 +334,13 @@ assert image.startswith("data:image/svg+xml;base64,")
 [`wave_link_plugin.bootstrap.build_application()`](../src/wave_link_plugin/bootstrap.py)
 создаёт приложение SDK с собственным реестром и одним общим `WaveLinkService`.
 При импорте `bootstrap` пакет [`actions`](../src/wave_link_plugin/actions/)
-регистрирует Channel Level, Mix Level и Output Level с UUID из манифеста.
+регистрирует Channel Level, Mix Level, Output Level и Soundboard с UUID из манифеста.
 Каждый экземпляр действия получает через `ActionDependencies` отправителя SDK
 и сервис с интерфейсом `WaveLinkPort`.
+[`WaveLinkAction`](../src/wave_link_plugin/actions/wave_link_action.py) синхронизирует
+обработчики SDK с фоновыми обновлениями и отправляет ответы открытой панели настроек.
+[`SoundboardAction`](../src/wave_link_plugin/actions/soundboard.py) запускает звук
+или случайный выбор в Wave Link и отображает прогресс по событиям адаптера.
 
 [`LevelControlAction`](../src/wave_link_plugin/actions/level_control.py)
 хранит подписки, таймер показа громкости, последний SVG и состояние панели

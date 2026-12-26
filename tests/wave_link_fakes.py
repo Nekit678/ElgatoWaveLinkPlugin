@@ -8,6 +8,7 @@ import threading
 from typing import Any
 
 from wavelink_adapter import (
+    ApplicationInfo,
     Channel,
     ChannelMix,
     ImageInfo,
@@ -17,6 +18,8 @@ from wavelink_adapter import (
     OutputDevice,
     OutputDevices,
     SessionStatus,
+    Sound,
+    SoundCategory,
     StateSnapshot,
 )
 
@@ -29,6 +32,9 @@ MONITOR_IMAGE = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 class FakeWaveLinkAPI:
     def __init__(self) -> None:
         self.is_ready = False
+        self.application_info = ApplicationInfo("EWL", 3)
+        self.sounds: list[Sound] = []
+        self.sound_categories: list[SoundCategory] = []
         self.channels = [
             Channel(
                 id="microphone",
@@ -106,7 +112,18 @@ class FakeWaveLinkAPI:
 
     @property
     def snapshot(self) -> StateSnapshot:
-        return StateSnapshot(output_devices=tuple(self.output_devices))
+        return StateSnapshot(
+            application_info=self.application_info,
+            output_devices=tuple(self.output_devices),
+            sounds=tuple(self.sounds),
+            sound_categories=tuple(self.sound_categories),
+        )
+
+    async def get_sounds(self) -> list[Sound]:
+        return self.sounds
+
+    async def get_sound_categories(self) -> list[SoundCategory]:
+        return self.sound_categories
 
     def on_typed(self, method: str, handler: Any) -> None:
         self.handlers.setdefault(method, []).append(handler)

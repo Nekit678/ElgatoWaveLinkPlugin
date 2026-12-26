@@ -9,7 +9,7 @@ from dataclasses import replace
 from itertools import count
 from typing import Generic, ParamSpec, TypeVar
 
-from ...domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from ...domain.models import ChannelMixState, ChannelState, MixState, OutputState, SoundboardState
 from .mapping import with_mix_metadata
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ def _notify(listeners: tuple[Callable[_P, None], ...], *args: _P.args, **kwargs:
             logger.exception("Wave Link listener failed")
 
 
-class MeterListeners(Generic[_P]):
+class Listeners(Generic[_P]):
     """Report the first registration and last removal to the session owner."""
 
     def __init__(self) -> None:
@@ -136,9 +136,23 @@ class WaveLinkState:
         self.outputs = Snapshot[OutputState](
             self._lock, lambda item: (item.device_id, item.output_id)
         )
-        self.channel_meters = MeterListeners[[str, str | None, float]]()
-        self.mix_meters = MeterListeners[[str, float]]()
-        self.output_meters = MeterListeners[[str, float]]()
+        self.channel_meters = Listeners[[str, str | None, float]]()
+        self.mix_meters = Listeners[[str, float]]()
+        self.output_meters = Listeners[[str, float]]()
+        self.soundboard_listeners = Listeners[[SoundboardState]]()
+        self._soundboard = SoundboardState()
+
+    @property
+    def soundboard(self) -> SoundboardState:
+        with self._lock:
+            return self._soundboard
+
+    def publish_soundboard(self, board: SoundboardState) -> None:
+        with self._lock:
+            if self._soundboard == board:
+                return
+            self._soundboard = board
+        self.soundboard_listeners.notify(board)
 
     def replace_mixes(self, mixes: tuple[MixState, ...], read: int | None = None) -> None:
         updated = self.mixes.reconcile(mixes, read)

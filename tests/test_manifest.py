@@ -197,6 +197,21 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(len(action["States"]), 2)
         self.assertEqual(action["Controllers"], ["Keypad", "Knob", "SecondaryScreen"])
 
+    def test_soundboard_has_idle_and_playing_key_states(self) -> None:
+        action = next(
+            action
+            for action in self.manifest["Actions"]
+            if action["UUID"] == f"{PLUGIN_ID}.soundboard"
+        )
+
+        self.assertEqual(action["Name"], "Soundboard")
+        self.assertEqual(action["Controllers"], ["Keypad"])
+        self.assertEqual(action["PropertyInspectorPath"], "property-inspector/soundboard.html")
+        self.assertEqual(
+            [state["Image"] for state in action["States"]],
+            ["assets/soundboard.svg", "assets/soundboard-playing.svg"],
+        )
+
     def test_action_uuids_are_valid_and_namespaced(self) -> None:
         actions = self.manifest["Actions"]
         self.assertGreater(len(actions), 0)

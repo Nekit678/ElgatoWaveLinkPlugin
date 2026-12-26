@@ -2,27 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from abc import abstractmethod
-from collections.abc import Iterator
-from concurrent.futures import CancelledError, Future
-from contextlib import contextmanager
-from threading import RLock, Timer
+from threading import Timer
 from typing import Generic, TypeVar
 
 from mirabox_sdk import (
-    Action,
     Controller,
     Coordinates,
     DialDownEvent,
     DialRotateEvent,
     DidReceiveSettingsEvent,
-    JsonObject,
     KeyDownEvent,
-    OutboundCommandBusClosedError,
-    PropertyInspectorDidAppearEvent,
-    PropertyInspectorDidDisappearEvent,
     SendToPluginEvent,
     TouchTapEvent,
     WillAppearEvent,
@@ -41,13 +31,13 @@ from ..presentation.feedback import (
 )
 from ..presentation.rendering import render_display_image, render_key_image
 from .level_control_models import LevelControlSettings
+from .wave_link_action import WaveLinkAction
 
 _VOLUME_PREVIEW_SECONDS = 2.0
 _ENCODERS = {Controller.KNOB, Controller.ENCODER}
 _Settings = TypeVar("_Settings", bound=LevelControlSettings)
 _Item = TypeVar("_Item")
 _Selection = TypeVar("_Selection", bound=ChannelSelection | MixSelection | OutputSelection)
-_Result = TypeVar("_Result")
 
 
 def _controller_for(controller: Controller, coordinates: Coordinates) -> Controller:
@@ -58,7 +48,7 @@ def _controller_for(controller: Controller, coordinates: Coordinates) -> Control
 
 
 class LevelControlAction(
-    Action[_Settings, ActionDependencies], Generic[_Settings, _Item, _Selection]
+    WaveLinkAction[_Settings, tuple[_Item, ...]], Generic[_Settings, _Item, _Selection]
 ):
     """Own subscriptions, settings and the last feedback for one visible context."""
 
@@ -72,12 +62,6 @@ class LevelControlAction(
         dependencies: ActionDependencies,
     ) -> None:
         super().__init__(action, context, settings, dependencies)
-        self._wave_link = dependencies.wave_link
-        self._logger = logging.getLogger(type(self).__module__)
-        # Service callbacks and timers can overlap SDK events. Adding a listener
-        # can also replay the current snapshot synchronously on this same thread.
-        self._lock = RLock()
-        self._visible = False
         self._controller = Controller.KEYPAD
         self._controller_override: Controller | None = None
         self._target: LevelDisplayTarget | None = None
@@ -87,8 +71,6 @@ class LevelControlAction(
         self._last_state: int | None = None
         self._last_feedback: tuple[object, ...] | None = None
         self._last_image: str | None = None
-        self._inspector_visible = False
-        self._last_inspector_payload: JsonObject | None = None
 
     def on_will_appear(self, event: WillAppearEvent) -> None:
         with self._lock:
@@ -119,10 +101,6 @@ class LevelControlAction(
             self._listen(False)
             if self._uses_meter:
                 self._listen_meters(False)
-
-    def update_settings_from_wire(self, settings: JsonObject) -> None:
-        with self._lock:
-            super().update_settings_from_wire(settings)
 
     def on_did_receive_settings(self, event: DidReceiveSettingsEvent) -> None:
         with self._lock:
@@ -171,29 +149,6 @@ class LevelControlAction(
             self._show_volume_preview()
         amount = self.settings.adjustment if adjustment is None else adjustment
         self._execute(selection, mode, amount)
-
-    def _watch(self, future: Future[_Result], operation: str) -> None:
-        def completed(result: Future[_Result]) -> None:
-            try:
-                result.result()
-            except (CancelledError, asyncio.CancelledError):
-                return
-            except Exception as exc:
-                self._logger.warning("Failed to %s: %s", operation, exc)
-                with self._background_update():
-                    if self._visible:
-                        self.show_alert()
-
-        future.add_done_callback(completed)
-
-    @contextmanager
-    def _background_update(self) -> Iterator[None]:
-        # The SDK may close its outbound queue just before releasing the action.
-        with self._lock:
-            try:
-                yield
-            except OutboundCommandBusClosedError:
-                self._logger.debug("Skipping feedback during Stream Dock shutdown")
 
     @property
     def _uses_meter(self) -> bool:
@@ -303,18 +258,6 @@ class LevelControlAction(
             self._preview_timer.cancel()
             self._preview_timer = None
 
-    def on_property_inspector_did_appear(self, _event: PropertyInspectorDidAppearEvent) -> None:
-        with self._lock:
-            self._inspector_visible = True
-            self._sync_inspector(self._items(), force=True)
-
-    def on_property_inspector_did_disappear(
-        self, _event: PropertyInspectorDidDisappearEvent
-    ) -> None:
-        with self._lock:
-            self._inspector_visible = False
-            self._last_inspector_payload = None
-
     def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
         with self._lock:
             if not self._visible or event.message.name != self._request_name:
@@ -327,17 +270,6 @@ class LevelControlAction(
                 self._update_controller(requested)
             self._apply_items(self._items(), force_inspector=True)
             self._refresh()
-
-    def _sync_inspector(self, items: tuple[_Item, ...], *, force: bool = False) -> None:
-        if not self._visible or not self._inspector_visible:
-            return
-        payload = self._inspector_payload(items)
-        if force or payload != self._last_inspector_payload:
-            self.send_to_property_inspector(payload)
-            self._last_inspector_payload = payload
-
-    @abstractmethod
-    def _items(self) -> tuple[_Item, ...]: ...
 
     @abstractmethod
     def _refresh(self) -> None: ...
@@ -361,6 +293,3 @@ class LevelControlAction(
 
     @abstractmethod
     def _requested_controller(self, event: SendToPluginEvent) -> Controller | None: ...
-
-    @abstractmethod
-    def _inspector_payload(self, items: tuple[_Item, ...]) -> JsonObject: ...

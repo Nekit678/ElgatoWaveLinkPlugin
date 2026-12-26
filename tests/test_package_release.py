@@ -42,6 +42,7 @@ class ReleaseCliTests(unittest.TestCase):
     def test_packages_the_inspected_executable_with_all_plugin_layers(self) -> None:
         listing = """Contents of 'PYZ.pyz' (PYZ):
  wave_link_plugin.actions.level_control
+ wave_link_plugin.actions.soundboard
  wave_link_plugin.application.controls
  wave_link_plugin.domain.levels
  wave_link_plugin.infrastructure.wave_link.service
@@ -93,6 +94,10 @@ class ReleasePackageTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn(f"{BUNDLE_NAME}/manifest.json", names)
                 self.assertIn(f"{BUNDLE_NAME}/assets/icon.svg", names)
+                self.assertIn(f"{BUNDLE_NAME}/assets/soundboard.svg", names)
+                self.assertIn(f"{BUNDLE_NAME}/assets/soundboard-playing.svg", names)
+                self.assertIn(f"{BUNDLE_NAME}/property-inspector/soundboard.html", names)
+                self.assertIn(f"{BUNDLE_NAME}/property-inspector/soundboard.js", names)
                 self.assertIn(
                     f"{BUNDLE_NAME}/assets/mix-icons/headphones.svg",
                     names,

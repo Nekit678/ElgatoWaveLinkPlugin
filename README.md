@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-25765c"></a>
 </p>
 
-**Wave Link for Stream Dock** lets you change Elgato Wave Link levels from a MiraBox Stream Dock.
+**Wave Link for Stream Dock** lets you adjust levels and play Elgato Wave Link sounds from a MiraBox Stream Dock.
 Turn down music for your audience while keeping it in your headphones, mute a whole mix,
 or put speaker volume on a dial. Keys and displays follow changes you make in Wave Link.
 
@@ -63,6 +63,9 @@ Press the key to hear the transition in the stream mix. Use the channel and mix 
 | **Channel Level** | One channel in one mix. Choose **All** for the channel's global level and mute. | Mute the microphone on stream only. |
 | **Mix Level** | Master level and mute of a complete mix. | Turn down everything in Monitor. |
 | **Output Level** | A physical output listed under **Device**. Each adjustable output has its own entry. | Change the volume of a pair of speakers. |
+| **Soundboard** | A key that plays one sound or shuffles a group of sounds in Wave Link 3.5 or later. | Trigger applause or play a random effect. |
+
+### Level controls
 
 **Channel Level** starts with the first available channel and its first mix. If the channel
 has no mixes, the plugin selects **All**. Check the selection before going live.
@@ -77,6 +80,18 @@ A red key border means the target is muted. For **Adjust**, **Static** shows the
 **Dynamic** shows the current volume. In the combined dial view, the green signal meter
 switches to a white volume indicator for two seconds after you turn the dial.
 You can also select **Level meter** or **Volume slider** alone.
+
+### Soundboard
+
+Add sounds in **Wave Link 3.5 or later**, then drag **Soundboard** onto a Stream Dock key.
+Choose **Play** and select a **Sound**. A new key uses the first sound in the library.
+For a random sound, choose **Shuffle** and select **All sounds**, **Uncategorized** or a named category.
+
+The key centers a Wave Link emoji above the label or fills the key with your custom artwork.
+A green ring shows playback progress.
+Wave Link handles volume, trim, routing and what happens when you press the key again.
+If you delete the selected sound or category, the key keeps its selection and waits for you
+to restore it or choose a replacement.
 
 ## Troubleshooting
 

@@ -20,10 +20,19 @@ from ...application.ports import (
     MixMeterListener,
     OutputListener,
     OutputMeterListener,
+    SoundboardListener,
     WaveLinkPort,
 )
 from ...domain.levels import validate_adjustment, validate_fade_seconds, validate_level
-from ...domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from ...domain.models import (
+    ALL_SOUNDS,
+    UNCATEGORIZED,
+    ChannelMixState,
+    ChannelState,
+    MixState,
+    OutputState,
+    SoundboardState,
+)
 from .connection import WaveLinkConnection, WaveLinkSession, create_adapter
 from .mapping import WriteResult, confirmed_update
 from .meter_subscriptions import MeterKind
@@ -168,6 +177,49 @@ class WaveLinkService(WaveLinkPort):
     @property
     def outputs(self) -> tuple[OutputState, ...]:
         return self._state.outputs.current
+
+    @property
+    def soundboard(self) -> SoundboardState:
+        return self._state.soundboard
+
+    def add_soundboard_listener(self, listener: SoundboardListener) -> None:
+        if self._state.soundboard_listeners.add(listener):
+            self.refresh_soundboard()
+
+    def remove_soundboard_listener(self, listener: SoundboardListener) -> None:
+        self._state.soundboard_listeners.remove(listener)
+
+    def refresh_soundboard(self) -> Future[SoundboardState]:
+        return self._submit(lambda: self._refresh(WaveLinkSession.refresh_soundboard))
+
+    async def _soundboard_session(self) -> WaveLinkSession:
+        session = await self._connection.ensure_session()
+        if self.soundboard.status != "ready":
+            raise RuntimeError("Wave Link Soundboard is unavailable")
+        return session
+
+    def trigger_sound(self, sound_id: str) -> Future[str]:
+        async def trigger() -> str:
+            session = await self._soundboard_session()
+            await session.api.trigger_sound(sound_id)
+            session.check_ready()
+            return sound_id
+
+        return self._submit(trigger)
+
+    def trigger_random_sound(self, category_id: str) -> Future[str]:
+        async def trigger() -> str:
+            session = await self._soundboard_session()
+            if category_id == ALL_SOUNDS:
+                result = await session.api.trigger_random_sound("all")
+            elif category_id == UNCATEGORIZED:
+                result = await session.api.trigger_random_sound("uncategorized")
+            else:
+                result = await session.api.trigger_random_sound("category", category_id=category_id)
+            session.check_ready()
+            return result.id
+
+        return self._submit(trigger)
 
     def add_channel_listener(self, listener: ChannelListener) -> None:
         self._state.channels.add(listener)

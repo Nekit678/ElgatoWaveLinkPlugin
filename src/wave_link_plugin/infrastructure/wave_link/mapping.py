@@ -19,10 +19,20 @@ from wavelink_adapter import (
     OutputDeviceUpdateResult,
     OutputUpdate,
     SetOutputDeviceParams,
+    Sound,
+    StateSnapshot,
 )
 
 from ...application.controls import ControlTarget
-from ...domain.models import ChannelMixState, ChannelState, MixState, OutputState
+from ...domain.models import (
+    ChannelMixState,
+    ChannelState,
+    MixState,
+    OutputState,
+    SoundboardState,
+    SoundCategoryState,
+    SoundState,
+)
 
 WriteResult: TypeAlias = ChannelUpdate | MixUpdate | OutputDeviceUpdateResult
 
@@ -45,6 +55,31 @@ def confirmed_update(
 
 def _level(value: float | None) -> float:
     return max(0.0, min(1.0, value if value is not None else 0.0))
+
+
+def sound_state(sound: Sound) -> SoundState:
+    progress = sound.progress
+    return SoundState(
+        id=sound.id,
+        name=sound.friendly_name or sound.id,
+        category_id=sound.category_id,
+        image=sound.image.img_data if sound.image else None,
+        is_user_image=sound.image.is_user_image if sound.image else False,
+        is_playing=bool(sound.is_playing),
+        progress=_level(progress) if sound.is_playing and progress is not None else None,
+    )
+
+
+def soundboard_state(snapshot: StateSnapshot) -> SoundboardState:
+    return SoundboardState(
+        status="ready",
+        sounds=tuple(
+            sound_state(item) for item in snapshot.sounds if item.friendly_name is not None
+        ),
+        categories=tuple(
+            SoundCategoryState(item.id, item.name) for item in snapshot.sound_categories
+        ),
+    )
 
 
 def mix_state(mix: Mix) -> MixState:

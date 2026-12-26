@@ -83,6 +83,32 @@
         "Knob",
         "SecondaryScreen"
       ]
+    },
+    {
+      "UUID": "com.nekit678.wave-link.soundboard",
+      "Icon": "assets/soundboard.svg",
+      "Name": "Soundboard",
+      "Tooltip": "Play a Wave Link sound or shuffle sounds from a category",
+      "PropertyInspectorPath": "property-inspector/soundboard.html",
+      "state": 0,
+      "States": [
+        {
+          "Image": "assets/soundboard.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        },
+        {
+          "Image": "assets/soundboard-playing.svg",
+          "TitleAlignment": "bottom",
+          "FontSize": "11"
+        }
+      ],
+      "Settings": {},
+      "UserTitleEnabled": true,
+      "SupportedInMultiActions": false,
+      "Controllers": [
+        "Keypad"
+      ]
     }
   ],
   "Version": "0.1.2",

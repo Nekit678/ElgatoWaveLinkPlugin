@@ -16,8 +16,14 @@ from wavelink_adapter import (
     WaveLinkAdapter,
 )
 
-from ...domain.models import ChannelState, MixState, OutputState
-from .mapping import channel_state, meter_level, mix_state, output_states
+from ...domain.models import ChannelState, MixState, OutputState, SoundboardState
+from .mapping import (
+    channel_state,
+    meter_level,
+    mix_state,
+    output_states,
+    soundboard_state,
+)
 from .meter_subscriptions import MeterKind, MeterSubscriptionManager
 from .state import WaveLinkState
 
@@ -44,6 +50,7 @@ class WaveLinkSession:
             "output": asyncio.Event(),
         }
         self._meter_tasks: list[asyncio.Task[None]] = []
+        self._soundboard_task: asyncio.Task[SoundboardState] | None = None
         self._cached_outputs: dict[tuple[str, str], OutputState] = {}
         self.outputs_ready = False
 
@@ -55,19 +62,28 @@ class WaveLinkSession:
         self.api.on_typed("outputDevicesChanged", self._on_outputs_changed)
         self.api.on_typed("outputDeviceChanged", self._on_output_changed)
         self.api.on_typed("levelMeterChanged", self._on_meter_changed)
+        self.api.on_typed("soundChanged", self._on_soundboard_changed)
+        self.api.on_typed("soundsChanged", self._on_soundboard_changed)
+        self.api.on_typed("soundCategoriesChanged", self._on_soundboard_changed)
         await self.adapter.start()
         await self.api.wait_until_ready()
         await self.refresh_channels()
+        if self._state.soundboard_listeners.active:
+            self.request_soundboard()
         self._meter_tasks = [
             asyncio.create_task(self._maintain_meters(kind, changed), name=f"WaveLinkMeter-{kind}")
             for kind, changed in self._meter_changes.items()
         ]
 
     async def close(self) -> None:
+        if self._soundboard_task is not None:
+            self._soundboard_task.cancel()
+            await asyncio.gather(self._soundboard_task, return_exceptions=True)
         for task in self._meter_tasks:
             task.cancel()
         await asyncio.gather(*self._meter_tasks, return_exceptions=True)
         await self.adapter.stop()
+        self._state.publish_soundboard(SoundboardState())
 
     def check_ready(self) -> None:
         if not self.api.is_ready:
@@ -107,6 +123,37 @@ class WaveLinkSession:
             await self.refresh_outputs()
         except Exception as exc:
             logger.warning("Cannot refresh Wave Link outputs: %s", exc)
+
+    def request_soundboard(self) -> asyncio.Task[SoundboardState]:
+        # A profile can reveal many keys at once. Share the artwork download.
+        if self._soundboard_task is None or self._soundboard_task.done():
+            self._soundboard_task = asyncio.create_task(self._load_soundboard())
+        return self._soundboard_task
+
+    async def refresh_soundboard(self) -> SoundboardState:
+        return await asyncio.shield(self.request_soundboard())
+
+    async def _load_soundboard(self) -> SoundboardState:
+        info = self.api.snapshot.application_info
+        if info is not None and int(info.interface_revision) < 3:
+            board = SoundboardState("unsupported")
+        else:
+            try:
+                await self.api.get_sound_categories()
+                await self.api.get_sounds()
+                self.check_ready()
+                board = soundboard_state(self.api.snapshot)
+            except Exception as exc:
+                logger.warning("Cannot refresh Wave Link Soundboard: %s", exc)
+                board = SoundboardState("error")
+        self._state.publish_soundboard(board)
+        return board
+
+    def _on_soundboard_changed(self, _event: object) -> None:
+        # Historical notifications still reach typed handlers, but the adapter
+        # only applies current changes to its snapshot.
+        if self._state.soundboard.status == "ready" and self.api.is_ready:
+            self._state.publish_soundboard(soundboard_state(self.api.snapshot))
 
     def request_meter_sync(self, kind: MeterKind) -> None:
         self._meter_changes[kind].set()
@@ -260,6 +307,12 @@ class WaveLinkConnection:
                 session = await self.connect()
                 while session.api.is_ready:
                     await asyncio.sleep(self._retry_delay)
+                    if (
+                        session.api.is_ready
+                        and self._state.soundboard_listeners.active
+                        and self._state.soundboard.status == "error"
+                    ):
+                        session.request_soundboard()
                     if session.api.is_ready and not session.outputs_ready:
                         await session.try_refresh_outputs()
             except Exception as exc:
