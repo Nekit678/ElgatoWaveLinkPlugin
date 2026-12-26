@@ -277,7 +277,7 @@ class ChannelControlAction(
             selected_mix_id = ALL_MIX_ID
         elif self.settings.mix_id is None:
             channel_mix = channel.mixes[0] if channel.mixes else None
-            selected_mix_id = channel_mix.id if channel_mix is not None else None
+            selected_mix_id = channel_mix.id if channel_mix is not None else ALL_MIX_ID
         else:
             channel_mix = next(
                 (item for item in channel.mixes if item.id == self.settings.mix_id),

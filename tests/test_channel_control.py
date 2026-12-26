@@ -383,6 +383,21 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertEqual(rendered_image.count("xlink:href="), 1)
         self.assertIn(action._on_channels_changed, self.wave_link.listeners)
 
+    def test_appearance_saves_all_when_channel_has_no_mixes(self) -> None:
+        self.wave_link.channels = (replace(self.channels[0], mixes=()),)
+        action = self.create_action()
+
+        action.on_will_appear(self.will_appear_event())
+
+        settings = self.messages("setSettings")[-1]["payload"]
+        self.assertEqual(settings["channelId"], "microphone")
+        self.assertEqual(settings.get("mixId"), "all")
+
+        action.on_key_down(self.key_down_event())
+
+        self.assertEqual(self.wave_link.toggled_channels, ["microphone"])
+        self.assertEqual(self.messages("showAlert"), [])
+
     def test_selected_pair_uses_mix_mute_and_level(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "stream"})
 
