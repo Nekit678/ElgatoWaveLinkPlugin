@@ -1,219 +1,100 @@
-# Wave Link for Stream Dock
+<p align="center">
+  <strong>English</strong> · <a href="README_RU.md">Русский</a>
+</p>
 
-Неофициальный плагин для управления Elgato Wave Link 3.x с устройств,
-работающих через приложение MiraBox Stream Dock.
+![Wave Link for Stream Dock — channel, mix and output keys and displays with sample levels](docs/assets/preview.png)
 
-Плагин умеет выбирать канал и доступный для него микс Wave Link. Для кнопки
-доступны три режима: **Mute** переключает mute пары, **Set** устанавливает
-заданный уровень с опциональным плавным переходом до 5 секунд, а **Adjust**
-изменяет уровень на заданный шаг от −10% до +10%. У энкодера поворот регулирует
-громкость с шагом от 1% до 5%, а нажатие на энкодер или его экран переключает
-mute. На экране энкодера используется одна шкала: зелёная показывает level meter,
-а при вращении энкодера на две секунды становится белой и показывает текущую
-громкость. В настройках также можно оставить только level meter или только
-громкость. Для Touch Bar доступна отдельная широкая карточка: она одновременно
-показывает живой level meter, установленную громкость, канал, mix и состояние
-mute; касание переключает mute. На кнопке
-отображаются значки канала и микса, бейдж текущего режима, уровень либо настроенное
-значение и рамка: серая, когда звук включён, или красная, когда канал в выбранном
-миксе заглушён. Оформление синхронизируется с изменениями из самого Wave Link.
+<p align="center">
+  <a href="https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Nekit678/ElgatoWaveLinkPlugin?label=download&color=087dea"></a>
+  <a href="https://github.com/Nekit678/ElgatoWaveLinkPlugin/actions/workflows/ci.yml"><img alt="Windows build" src="https://github.com/Nekit678/ElgatoWaveLinkPlugin/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-25765c"></a>
+</p>
 
-После добавления действия **Channel Level** откройте его настройки и выберите
-канал, микс и режим кнопки. По умолчанию плагин выбирает первый доступный канал
-и его первый микс. Если у канала нет миксов, плагин сохраняет **All**.
-Вариант **All** применяет выбранный режим к глобальному уровню и mute самого канала.
+**Wave Link for Stream Dock** lets you change Elgato Wave Link levels from a MiraBox Stream Dock.
+Turn down music for your audience while keeping it in your headphones, mute a whole mix,
+or put speaker volume on a dial. Keys and displays follow changes you make in Wave Link.
 
-Действие **Mix Level** управляет master-уровнем выбранного микса без привязки к
-каналу. Для кнопки доступны те же режимы **Mute**, **Set** с плавным переходом и
-**Adjust** со статическим или динамическим отображением. Энкодер регулирует
-master-уровень поворотом и переключает mute нажатием; его экран и Touch Bar
-поддерживают совмещённый level meter/volume slider и варианты только с одной
-шкалой.
+**[Download for Windows](https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest)** ·
+[Installation](#installation) · [First key](#first-key) · [Troubleshooting](#troubleshooting)
 
-Действие **Output Level** управляет громкостью физического звукового выхода,
-который Wave Link показывает в списке output devices. В Property Inspector
-выход выбирается единым списком **Device**; устройства с несколькими
-регулируемыми выходами разворачиваются в отдельные пункты. Для кнопки доступны
-режимы **Mute**, **Set** с плавным переходом и **Adjust** со статическим или
-динамическим значением. Энкодер и Touch Bar используют те же варианты level
-meter/volume slider, что и Channel Level с Mix Level.
+## Installation
 
-Если выбранный канал, микс или выход исчезает из Wave Link, в списке
-появляется пометка **unavailable**. Плагин сохраняет выбор и автоматически
-возобновляет управление после восстановления связи. Можно сразу выбрать
-другой вариант, даже если он единственный в списке.
+You need **Windows 11 x64**, **MiraBox Stream Dock 2.10.179.426 or later** and
+**Elgato Wave Link 3.x** on the same PC. The ZIP includes the Python runtime.
+This plugin targets the MiraBox Stream Dock application. Elgato Stream Deck compatibility is unverified.
 
-## Архитектура
+1. Open the [latest release](https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest).
+   Under **Assets**, download `WaveLink-<version>-windows-x64.zip`. The **Source code** archives lack the executable.
+2. Quit Stream Dock from the system tray and extract the ZIP.
+3. Press **Win + R**, open `%APPDATA%\HotSpot\StreamDock\plugins\` and copy the entire
+   `com.nekit678.wave-link.sdPlugin` folder into it. The folder should contain
+   `manifest.json` and `WaveLinkPlugin.exe` side by side.
+4. Start Wave Link, then reopen Stream Dock. Look for **Wave Link** in the actions list.
 
-Плагин использует [`mirabox-stream-dock-sdk` 0.5.0](https://github.com/Nekit678/MiraboxStreamDockSDK/tree/v0.5.0).
-SDK управляет WebSocket-соединением, регистрацией в Stream Dock и доставкой
-событий действиям. Формат сообщений описан в разделах
-[Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
-[Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK.
+<details>
+<summary>Verify the ZIP with SHA-256</summary>
 
-При запуске `run_plugin_cli()` проверяет аргументы Stream Dock и вызывает
-`build_application()` из `bootstrap.py`. Фабрика создаёт один `WaveLinkService`
-и передаёт его вместе с реестром действий в `create_stream_dock_application()`.
-Полученное приложение `StreamDockApplication` запускает сервис до подключения
-и останавливает его после завершения обработчиков. При выходе CLI вызывает
-`stop()` и проверяет результат остановки.
-
-- `contracts.py` определяет интерфейс сервиса Wave Link и модели каналов,
-  миксов и физических выходов. Каждое действие получает через `ActionDependencies`
-  общий сервис и отправителя команд из `ApplicationContext.stream_dock`.
-- `actions/` содержит реализации действий. При импорте пакета декораторы
-  `@register_action(..., settings_codec=...)` связывают UUID из манифеста
-  с классами и кодеками настроек в `ACTION_REGISTRY`.
-- `wave_link.py` изолирует `wavelink-adapter`, фоновый цикл событий и состояние
-  каналов, миксов и физических выходов.
-
-В тестах создавайте действия через `ACTION_REGISTRY.create()`, чтобы применялся
-кодек зарегистрированного UUID. Для проверки команд используется
-`mirabox_sdk.testing.FakeStreamDockSender`, а для воспроизведения событий
-без устройства — `StreamDockHarness`.
-
-`parse_stream_dock_event()` возвращает конкретный класс известного события и
-сообщает точный JSON-путь ошибочного поля через `InvalidFieldError`. Settings
-можно преобразовать вызовом `event.decode_settings(codec)`, а исходящую команду
-создать через `SetSettingsCommand.from_settings(context, settings, codec)`.
-Корректное событие будущей версии SDK представляется как
-`UnknownStreamDockEvent`; при необходимости его можно запретить аргументом
-`allow_unknown=False`.
-
-Property Inspector загружает общий клиент `property-inspector/mirabox-sdk.js`
-из SDK, затем `connection.js`, `target-select.js` и сценарий действия.
-Поля настроек доступны после события `connected` и блокируются при разрыве связи. Через объект
-`MiraBoxPropertyInspector` сценарий отправляет запросы действию методом
-`sendToPlugin()` и сохраняет настройки методом `setSettings()`.
-На каждый запрос `getChannels`, `getMixes` или `getOutputs` открытый Property
-Inspector получает текущий список и выбранные значения. При фоновых обновлениях
-плагин отправляет эти данные только при изменениях.
-
-Упаковщик сверяет клиент с установленным SDK. При обновлении зависимости
-скопируйте новую версию клиента командой
+Download the matching `.zip.sha256` file. Open PowerShell in the folder containing both
+files and run the following commands, adjusting the version for your download.
 
 ```powershell
-mirabox-sdk copy-property-inspector --force com.nekit678.wave-link.sdPlugin/property-inspector
+$zip = 'WaveLink-0.1.0-windows-x64.zip'
+$expected = ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
+(Get-FileHash $zip -Algorithm SHA256).Hash -eq $expected
 ```
 
-## Требования
+Continue only if the result is `True`. The checksum detects file changes. It is not a digital signature.
 
-- Windows 11 x64;
-- Python 3.11 или новее;
-- Stream Dock 2.10.179.426 или новее;
-- запущенный Elgato Wave Link 3.x.
+</details>
 
-## Подготовка окружения
+## First key
 
-В PowerShell:
+To lower music on stream without changing your monitor mix, drag **Channel Level**
+onto a key. Choose **Music** under **Channel** and **Stream** under **Mix**.
+Select **Set**, move the slider to **25%** and set **Fading** to **1.5s**.
+Press the key to hear the transition in the stream mix. Use the channel and mix names from your setup.
 
-```powershell
-py -3.11 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[build,dev]"
-```
+<img src="docs/assets/channel-level.png" width="420" alt="Channel Level settings for fading Music to 25% in the Stream mix over 1.5 seconds">
 
-Для одновременной разработки плагина и локальной копии SDK сначала установите
-SDK, затем плагин:
+## Actions
 
-```powershell
-python -m pip install -e "..\MiraboxStreamDockSDK"
-python -m pip install -e ".[build,dev]"
-```
+| Action | What it controls | Example |
+| --- | --- | --- |
+| **Channel Level** | One channel in one mix. Choose **All** for the channel's global level and mute. | Mute the microphone on stream only. |
+| **Mix Level** | Master level and mute of a complete mix. | Turn down everything in Monitor. |
+| **Output Level** | A physical output listed under **Device**. Each adjustable output has its own entry. | Change the volume of a pair of speakers. |
 
-## Проверки
+**Channel Level** starts with the first available channel and its first mix. If the channel
+has no mixes, the plugin selects **All**. Check the selection before going live.
 
-```powershell
-python -m unittest discover -s tests -v
-python -m compileall -q src
-ruff check src tests
-ruff format --check src tests
-```
+| Control | How it works |
+| --- | --- |
+| **Key** | **Mute** toggles sound. **Set** selects a level from 0 to 100% with an optional fade of up to 5 seconds. **Adjust** adds or subtracts up to 10 percentage points per press. |
+| **Dial** | Turn to adjust by 1–5 percentage points per step. Press the dial or tap its screen to toggle mute. |
+| **Touch Bar** | Tap to toggle mute. The combined view shows the live signal and the volume setting together. |
 
-Тест списков Property Inspector запускает Chrome или Chromium без графического
-интерфейса. Если тест не находит браузер ни в `PATH`, ни в стандартном
-каталоге Chrome в Windows, он пропускается.
+A red key border means the target is muted. For **Adjust**, **Static** shows the step and
+**Dynamic** shows the current volume. In the combined dial view, the green signal meter
+switches to a white volume indicator for two seconds after you turn the dial.
+You can also select **Level meter** or **Volume slider** alone.
 
-## Сборка
+## Troubleshooting
 
-PyInstaller не поддерживает кросс-компиляцию, поэтому Windows-версию плагина
-нужно собирать на Windows:
+- **No Wave Link category** — check the installation path for an extra folder around the
+  `.sdPlugin` directory. Fully quit and reopen Stream Dock.
+- **Empty lists** — start Wave Link 3.x and reopen the action settings. The plugin retries the connection automatically.
+- **Selection marked unavailable** — the plugin remembers it. Restore the channel, mix or output in Wave Link, or select a replacement.
+- **Updating or removing** — quit Stream Dock and move the old `.sdPlugin` folder outside `plugins`.
+  For an update, copy in the new folder. Restart Stream Dock.
 
-```powershell
-python -m PyInstaller build.spec
-Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
-mirabox-sdk validate-plugin com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
-```
+[Report a problem](https://github.com/Nekit678/ElgatoWaveLinkPlugin/issues/new/choose)
+with the device model, software versions and steps to reproduce it. Remove personal data from screenshots
+and log excerpts. [Data and logs](PRIVACY.md) · [Build from source](docs/DEVELOPMENT.md)
 
-После сборки каталог `com.nekit678.wave-link.sdPlugin` можно скопировать в:
+## Credits and license
 
-```text
-%APPDATA%\HotSpot\StreamDock\plugins\
-```
+Built with [MiraBox Stream Dock SDK](https://github.com/Nekit678/MiraboxStreamDockSDK)
+and [WaveLinkAdapter](https://github.com/Nekit678/WaveLinkAdapter).
+This is an unofficial project, independent of Elgato and MiraBox.
 
-После первого добавления плагина перезапустите Stream Dock. Страница отладки
-доступна по адресу `http://localhost:23519/`.
-
-## Просмотр обмена в реальном времени
-
-В `logs/plugin.log` записываются диагностические сообщения плагина и SDK.
-Журнал ограничен по размеру и ротируется автоматически. По умолчанию SDK
-использует уровень INFO и не записывает содержимое сообщений протокола.
-При запуске из исходников следить за обменом можно в PowerShell:
-
-```powershell
-Get-Content .\logs\plugin.log -Wait -Tail 50
-```
-
-Для установленного плагина:
-
-```powershell
-Get-Content "$env:APPDATA\HotSpot\StreamDock\plugins\com.nekit678.wave-link.sdPlugin\logs\plugin.log" -Wait -Tail 50
-```
-
-На уровне DEBUG SDK помечает входящие сообщения как `direction=inbound`,
-а исходящие — как `direction=outbound`. Содержимое сообщений может включать
-токены, настройки и другие чувствительные данные.
-Чтобы временно включить полное диагностическое логирование, задайте `1` перед
-запуском плагина или Stream Dock из того же окна PowerShell:
-
-```powershell
-$env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD = "1"
-# Запустите плагин или Stream Dock из этого окна и воспроизведите проблему.
-Remove-Item Env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD
-```
-
-Используйте полное логирование только в доверенной среде и удаляйте журналы после
-завершения диагностики.
-
-## Автоматические сборки и релизы
-
-GitHub Actions проверяет и собирает Windows-плагин при каждом push в `main` и
-для каждого pull request. ZIP-архив можно скачать из раздела Artifacts
-соответствующего workflow run; срок хранения CI-артефакта — 14 дней.
-
-Для постоянной публикации создайте тег, совпадающий с версией в
-`pyproject.toml`, `manifest.json` и `wave_link_plugin.__version__`:
-
-```powershell
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Workflow соберёт Windows `.exe`, добавит его в `.sdPlugin`, создаст архив
-`WaveLink-0.1.0-windows-x64.zip`, рассчитает SHA-256 и приложит оба файла к
-GitHub Release. Если версия тега не совпадает с конфигурацией проекта, сборка
-завершится ошибкой до публикации.
-
-## Структура
-
-```text
-com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
-src/wave_link_plugin/             Python-пакет
-src/wave_link_plugin/actions/     реализации actions
-tests/                            автоматические проверки
-scripts/                          упаковка релиза и служебные сценарии
-.github/workflows/                CI и публикация GitHub Releases
-build.spec                        конфигурация PyInstaller
-```
+[MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

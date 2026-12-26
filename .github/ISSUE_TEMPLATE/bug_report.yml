@@ -1,0 +1,36 @@
+name: Bug report / Ошибка
+description: Report a problem with the plugin / Сообщить о проблеме с плагином
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Russian are both welcome. Remove tokens, names and private paths from logs and screenshots.
+        Пишите на русском или английском. Удалите токены, имена и личные пути из журналов и снимков экрана.
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version / Версия плагина
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Device and software / Устройство и программы
+      description: Device model, Windows, Stream Dock and Wave Link versions / Модель устройства, версии Windows, Stream Dock и Wave Link
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Шаги для воспроизведения
+      description: Include the action, control and settings / Укажите действие, тип кнопки или экрана и настройки
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior / Что ожидали и что произошло
+    validations:
+      required: true

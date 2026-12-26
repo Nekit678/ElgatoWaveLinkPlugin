@@ -1,0 +1,17 @@
+name: Feature request / Предложение
+description: Suggest an improvement / Предложить улучшение
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do? / Что вы хотите сделать?
+      description: Describe your device and audio setup / Расскажите об устройстве и настройках звука
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: How should the plugin work? / Как должен работать плагин?
+    validations:
+      required: true

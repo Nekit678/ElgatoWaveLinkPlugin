@@ -49,7 +49,12 @@ jobs:
           python scripts/package_release.py
           --executable dist/WaveLinkPlugin.exe
           --output-directory release
-          --tag "${{ github.ref_name }}"
+          --tag "$env:GITHUB_REF_NAME"
+
+      - name: Validate packaged plugin
+        run: |
+          Expand-Archive -Path 'release/*.zip' -DestinationPath build/check
+          mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
 
       - name: Upload release files
         uses: actions/upload-artifact@v4
@@ -68,6 +73,12 @@ jobs:
       contents: write
 
     steps:
+      - name: Check out release notes
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/releases
+
       - name: Download release files
         uses: actions/download-artifact@v4
         with:
@@ -86,6 +97,6 @@ jobs:
           else
             gh release create "$RELEASE_TAG" release/* \
               --verify-tag \
-              --title "$RELEASE_TAG" \
-              --generate-notes
+              --title "Wave Link for Stream Dock $RELEASE_TAG" \
+              --notes-file "docs/releases/$RELEASE_TAG.md"
           fi

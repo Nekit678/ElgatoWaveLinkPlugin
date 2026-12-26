@@ -1,0 +1,172 @@
+# Разработка Wave Link for Stream Dock
+
+[Установка готовой сборки](../README_RU.md#установка) · [English user guide](../README.md)
+
+## Подготовка окружения
+
+Для сборки под Windows используйте Python 3.11 x64 и PowerShell. Откройте корень проекта и установите зависимости.
+
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[build,dev]"
+```
+
+Для одновременной разработки плагина и локальной копии SDK сначала установите
+SDK, затем плагин.
+
+```powershell
+python -m pip install -e "..\MiraboxStreamDockSDK"
+python -m pip install -e ".[build,dev]"
+```
+
+## Проверки
+
+```powershell
+python -m unittest discover -s tests -v
+python -m compileall -q src tests scripts
+ruff check src tests scripts
+ruff format --check src tests scripts
+```
+
+Тест списков Property Inspector запускает Chrome или Chromium без графического
+интерфейса. Если тест не находит браузер ни в `PATH`, ни в стандартном
+каталоге Chrome в Windows, он пропускается.
+
+## Сборка для Windows x64
+
+PyInstaller собирает приложение для текущей системы. Выполните команды на Windows
+из корня проекта в активированном окружении.
+
+```powershell
+python -m PyInstaller --clean --noconfirm build.spec
+python scripts/package_release.py --executable dist/WaveLinkPlugin.exe --output-directory release
+Expand-Archive release\WaveLink-0.1.0-windows-x64.zip -DestinationPath build\check -Force
+mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
+```
+
+В каталоге `release` появятся ZIP и его контрольная сумма SHA-256. Упаковщик
+сверяет версии, проверяет JavaScript-клиент SDK и берёт лицензии из окружения
+сборки. В архив входят манифест, ресурсы SVG, HTML и JavaScript панели
+настроек, указанный исполняемый файл и лицензионные документы.
+При добавлении файлов нового типа обновите `BUNDLE_FILES` и тесты упаковки.
+
+Для локальной проверки установите плагин из ZIP по [инструкции](../README_RU.md#установка).
+Страница отладки Stream Dock доступна по адресу `http://localhost:23519/`.
+
+## Архитектура
+
+Плагин использует [`mirabox-stream-dock-sdk` 0.5.0](https://github.com/Nekit678/MiraboxStreamDockSDK/tree/v0.5.0).
+SDK управляет WebSocket-соединением, регистрацией в Stream Dock и доставкой
+событий действиям. В [справочнике протокола SDK](https://github.com/Nekit678/MiraboxStreamDockSDK/blob/v0.5.0/docs/PROTOCOL.md)
+перечислены поддерживаемые события и команды.
+
+При запуске `run_plugin_cli()` проверяет аргументы Stream Dock и вызывает
+`build_application()` из `bootstrap.py`. Фабрика создаёт один `WaveLinkService`
+и передаёт его вместе с реестром действий в `create_stream_dock_application()`.
+Полученное приложение `StreamDockApplication` запускает сервис до подключения
+и останавливает его после завершения обработчиков. При выходе CLI вызывает
+`stop()` и проверяет результат остановки.
+
+- `contracts.py` определяет интерфейс сервиса Wave Link и модели каналов,
+  миксов и физических выходов. Каждое действие получает через `ActionDependencies`
+  общий сервис и отправителя команд из `ApplicationContext.stream_dock`.
+- `actions/` содержит реализации действий. При импорте пакета декораторы
+  `@register_action(..., settings_codec=...)` связывают UUID из манифеста
+  с классами и кодеками настроек в `ACTION_REGISTRY`.
+- `wave_link.py` изолирует `wavelink-adapter`, фоновый цикл событий и состояние
+  каналов, миксов и физических выходов.
+
+В тестах создавайте действия через `ACTION_REGISTRY.create()`, чтобы применялся
+кодек зарегистрированного UUID. Для проверки команд используется
+`mirabox_sdk.testing.FakeStreamDockSender`, а для воспроизведения событий
+без устройства — `StreamDockHarness`.
+
+`parse_stream_dock_event()` возвращает конкретный класс известного события и
+сообщает точный JSON-путь ошибочного поля через `InvalidFieldError`. Settings
+можно преобразовать вызовом `event.decode_settings(codec)`, а исходящую команду
+создать через `SetSettingsCommand.from_settings(context, settings, codec)`.
+Корректное событие будущей версии SDK представляется как
+`UnknownStreamDockEvent`. При необходимости его можно запретить аргументом
+`allow_unknown=False`.
+
+Property Inspector загружает общий клиент `property-inspector/mirabox-sdk.js`
+из SDK, затем `connection.js`, `target-select.js` и сценарий действия.
+Поля настроек доступны после события `connected` и блокируются при разрыве связи. Через объект
+`MiraBoxPropertyInspector` сценарий отправляет запросы действию методом
+`sendToPlugin()` и сохраняет настройки методом `setSettings()`.
+На каждый запрос `getChannels`, `getMixes` или `getOutputs` открытый Property
+Inspector получает текущий список и выбранные значения. При фоновых обновлениях
+плагин отправляет эти данные только при изменениях.
+
+Упаковщик сверяет клиент с установленным SDK. При обновлении зависимости
+скопируйте новую версию клиента.
+
+```powershell
+mirabox-sdk copy-property-inspector --force com.nekit678.wave-link.sdPlugin/property-inspector
+```
+
+## Диагностика
+
+В `logs/plugin.log` записываются диагностические сообщения плагина и SDK.
+Журнал ограничен по размеру и ротируется автоматически. По умолчанию SDK
+использует уровень INFO и не записывает содержимое сообщений протокола.
+При запуске из исходников следить за обменом можно в PowerShell.
+
+```powershell
+Get-Content .\logs\plugin.log -Wait -Tail 50
+```
+
+Если плагин уже установлен, используйте путь к его каталогу.
+
+```powershell
+Get-Content "$env:APPDATA\HotSpot\StreamDock\plugins\com.nekit678.wave-link.sdPlugin\logs\plugin.log" -Wait -Tail 50
+```
+
+На уровне DEBUG SDK помечает входящие сообщения как `direction=inbound`,
+а исходящие — как `direction=outbound`. Содержимое сообщений может включать
+токены, настройки и другие чувствительные данные.
+Чтобы временно включить полное диагностическое логирование, задайте `1` перед
+запуском плагина или Stream Dock из того же окна PowerShell.
+
+```powershell
+$env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD = "1"
+# Запустите плагин или Stream Dock из этого окна и воспроизведите проблему.
+Remove-Item Env:WAVE_LINK_LOG_PROTOCOL_PAYLOAD
+```
+
+Используйте полное логирование только в доверенной среде и удаляйте журналы после
+завершения диагностики.
+
+## Публикация
+
+CI проверяет код и собирает Windows-плагин при каждом push в `main` и для каждого
+pull request. Артефакты GitHub Actions хранятся 14 дней.
+
+1. Установите одинаковую версию в `pyproject.toml`, `manifest.json` и
+   `src/wave_link_plugin/__init__.py`. Обновите примеры с номером версии.
+2. Добавьте двуязычное описание в `docs/releases/v<версия>.md`.
+   Проверьте собранный плагин и дождитесь успешного CI на нужном коммите в `main`.
+3. Создайте и отправьте тег для этой версии. Для первого релиза используется тег `v0.1.0`.
+
+```powershell
+git tag -a v0.1.0 -m "Wave Link for Stream Dock v0.1.0"
+git push origin v0.1.0
+```
+
+Workflow Release сверяет тег с версией проекта, собирает и проверяет плагин,
+затем создаёт GitHub Release с описанием, ZIP и файлом `.zip.sha256`.
+Проверьте оба вложения и контрольную сумму скачанного архива.
+
+## Структура
+
+```text
+com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
+src/wave_link_plugin/             Python-пакет
+src/wave_link_plugin/actions/     реализации действий
+tests/                            автоматические проверки
+scripts/                          упаковка релиза и служебные сценарии
+.github/workflows/                CI и публикация GitHub Releases
+build.spec                        конфигурация PyInstaller
+```

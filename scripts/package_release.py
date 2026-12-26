@@ -5,8 +5,10 @@ import ast
 import hashlib
 import json
 import sys
+import sysconfig
 import tomllib
 import zipfile
+from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 
 from mirabox_sdk import property_inspector_client_bytes
@@ -14,6 +16,13 @@ from mirabox_sdk import property_inspector_client_bytes
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_NAME = "com.nekit678.wave-link.sdPlugin"
 PROPERTY_INSPECTOR_CLIENT_PATH = PurePosixPath("property-inspector/mirabox-sdk.js")
+BUNDLE_FILES = (
+    "manifest.json",
+    "assets/*.svg",
+    "assets/mix-icons/*.svg",
+    "property-inspector/*.html",
+    "property-inspector/*.js",
+)
 
 
 def _read_versions(project_root: Path) -> tuple[str, str, str]:
@@ -78,6 +87,27 @@ def _write_file(archive: zipfile.ZipFile, source: Path, archive_name: str) -> No
     archive.writestr(info, source.read_bytes())
 
 
+def _runtime_licenses() -> dict[str, Path]:
+    python_dir = (
+        Path(sys.base_prefix) if sys.platform == "win32" else Path(sysconfig.get_path("stdlib"))
+    )
+    licenses = {"Python": python_dir / "LICENSE.txt"}
+    for package in (
+        "mirabox-stream-dock-sdk",
+        "wavelink-adapter",
+        "websocket-client",
+        "websockets",
+    ):
+        installed = distribution(package)
+        for path in installed.files or ():
+            if path.name == "LICENSE" and path.parts[0].endswith(".dist-info"):
+                licenses[package] = Path(installed.locate_file(path))
+                break
+        else:
+            raise FileNotFoundError(f"Missing license for {package} {installed.version}")
+    return licenses
+
+
 def _validate_property_inspector_client(bundle_directory: Path) -> None:
     client = bundle_directory / PROPERTY_INSPECTOR_CLIENT_PATH
     if not client.is_file():
@@ -112,6 +142,7 @@ def create_release_package(
     _validate_property_inspector_client(bundle_directory)
     manifest = json.loads((bundle_directory / "manifest.json").read_text(encoding="utf-8"))
     code_path = _validated_code_path(manifest)
+    licenses = _runtime_licenses()
 
     output_directory.mkdir(parents=True, exist_ok=True)
     archive_path = output_directory / f"WaveLink-{version}-windows-x64.zip"
@@ -123,12 +154,16 @@ def create_release_package(
         compression=zipfile.ZIP_DEFLATED,
         compresslevel=9,
     ) as archive:
-        for source in sorted(path for path in bundle_directory.rglob("*") if path.is_file()):
-            relative_path = source.relative_to(bundle_directory)
-            if PurePosixPath(relative_path.as_posix()) == code_path:
-                continue
-            archive_name = (PurePosixPath(BUNDLE_NAME) / relative_path.as_posix()).as_posix()
-            _write_file(archive, source, archive_name)
+        # A local installation may also contain logs, settings and old builds.
+        for pattern in BUNDLE_FILES:
+            for source in sorted(bundle_directory.glob(pattern)):
+                relative_path = source.relative_to(bundle_directory).as_posix()
+                _write_file(archive, source, f"{BUNDLE_NAME}/{relative_path}")
+
+        for document in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
+            _write_file(archive, project_root / document, f"{BUNDLE_NAME}/{document}")
+        for component, license_path in licenses.items():
+            _write_file(archive, license_path, f"{BUNDLE_NAME}/licenses/{component}.txt")
 
         executable_name = (PurePosixPath(BUNDLE_NAME) / code_path).as_posix()
         _write_file(archive, executable, executable_name)

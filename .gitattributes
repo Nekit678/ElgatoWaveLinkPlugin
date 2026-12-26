@@ -1,2 +1,3 @@
 *.py text eol=lf
+*.svg text eol=lf
 com.nekit678.wave-link.sdPlugin/property-inspector/mirabox-sdk.js text eol=lf

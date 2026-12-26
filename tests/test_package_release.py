@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import shutil
 import tempfile
 import tomllib
 import unittest
@@ -38,7 +40,10 @@ class ReleasePackageTests(unittest.TestCase):
 
             self.assertEqual(archive_path.name, f"WaveLink-{version}-windows-x64.zip")
             self.assertTrue(checksum_path.is_file())
-            self.assertIn(archive_path.name, checksum_path.read_text(encoding="utf-8"))
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            self.assertEqual(
+                checksum_path.read_text(encoding="utf-8"), f"{digest}  {archive_path.name}\n"
+            )
 
             with zipfile.ZipFile(archive_path) as archive:
                 names = set(archive.namelist())
@@ -50,9 +55,47 @@ class ReleasePackageTests(unittest.TestCase):
                 )
                 self.assertIn(f"{BUNDLE_NAME}/WaveLinkPlugin.exe", names)
                 self.assertEqual(
+                    archive.read(f"{BUNDLE_NAME}/LICENSE"), (ROOT / "LICENSE").read_bytes()
+                )
+                self.assertIn(f"{BUNDLE_NAME}/THIRD-PARTY-NOTICES.md", names)
+                for component in (
+                    "Python",
+                    "mirabox-stream-dock-sdk",
+                    "wavelink-adapter",
+                    "websocket-client",
+                    "websockets",
+                ):
+                    with self.subTest(component=component):
+                        self.assertTrue(archive.read(f"{BUNDLE_NAME}/licenses/{component}.txt"))
+                self.assertEqual(
                     archive.read(f"{BUNDLE_NAME}/WaveLinkPlugin.exe"),
                     b"test executable",
                 )
+
+    def test_package_excludes_local_files_and_uses_the_supplied_build(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle = root / BUNDLE_NAME
+            shutil.copytree(ROOT / BUNDLE_NAME, bundle, ignore=shutil.ignore_patterns("*.exe"))
+            for name in ("pyproject.toml", "THIRD-PARTY-NOTICES.md", "LICENSE"):
+                shutil.copy(ROOT / name, root)
+            package = Path("src/wave_link_plugin/__init__.py")
+            (root / package).parent.mkdir(parents=True)
+            shutil.copy(ROOT / package, root / package)
+            (bundle / "logs").mkdir(exist_ok=True)
+            local_files = ("logs/plugin.log", "debug.exe", ".env", "assets/notes.txt")
+            for name in local_files:
+                (bundle / name).write_bytes(b"local only")
+            (bundle / "WaveLinkPlugin.exe").write_bytes(b"old build")
+            executable = root / "WaveLinkPlugin.exe"
+            executable.write_bytes(b"new build")
+
+            path, _ = create_release_package(root, executable, root / "release")
+
+            with zipfile.ZipFile(path) as archive:
+                for name in local_files:
+                    self.assertNotIn(f"{BUNDLE_NAME}/{name}", archive.namelist())
+                self.assertEqual(archive.read(f"{BUNDLE_NAME}/WaveLinkPlugin.exe"), b"new build")
 
     def test_tag_must_match_project_version(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

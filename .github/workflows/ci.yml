@@ -56,6 +56,11 @@ jobs:
           --executable dist/WaveLinkPlugin.exe
           --output-directory release
 
+      - name: Validate packaged plugin
+        run: |
+          Expand-Archive -Path 'release/*.zip' -DestinationPath build/check
+          mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
+
       - name: Upload Windows plugin
         uses: actions/upload-artifact@v4
         with:
