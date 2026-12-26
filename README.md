@@ -2,7 +2,7 @@
   <strong>English</strong> · <a href="README_RU.md">Русский</a>
 </p>
 
-![Wave Link for Stream Dock — channel, mix and output keys and displays with sample levels](docs/assets/preview.png)
+![Wave Link for Stream Dock — Channel Level, Mix Level, Output Level and Soundboard keys and displays](docs/assets/preview.png)
 
 <p align="center">
   <a href="https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Nekit678/ElgatoWaveLinkPlugin?label=download&color=087dea"></a>
@@ -10,12 +10,15 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-25765c"></a>
 </p>
 
-**Wave Link for Stream Dock** lets you adjust levels and play Elgato Wave Link sounds from a MiraBox Stream Dock.
-Turn down music for your audience while keeping it in your headphones, mute a whole mix,
-or put speaker volume on a dial. Keys and displays follow changes you make in Wave Link.
+Control **Elgato Wave Link** from your **MiraBox Stream Dock**. Lower the music for your
+audience while keeping it in your headphones, put speaker volume on a dial or play a sound
+with one press. Keys and displays follow changes you make in Wave Link.
 
-**[Download for Windows](https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest)** ·
-[Installation](#installation) · [First key](#first-key) · [Troubleshooting](#troubleshooting)
+**[Download for Windows x64](https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest)** ·
+[Installation](#installation) · [Soundboard](#soundboard) · [Level controls](#level-controls) · [Troubleshooting](#troubleshooting)
+
+> **New in [v0.2.0](docs/releases/v0.2.0.md#english)** · Soundboard keys can play a specific
+> sound or pick one at random from a category. Soundboard requires **Wave Link 3.5 or later**.
 
 ## Installation
 
@@ -25,7 +28,8 @@ This plugin targets the MiraBox Stream Dock application. Elgato Stream Deck comp
 
 1. Open the [latest release](https://github.com/Nekit678/ElgatoWaveLinkPlugin/releases/latest).
    Under **Assets**, download `WaveLink-<version>-windows-x64.zip`. The **Source code** archives lack the executable.
-2. Quit Stream Dock from the system tray and extract the ZIP.
+2. Quit Stream Dock from the system tray and extract the ZIP. **Updating?** Move the old
+   `.sdPlugin` folder outside `plugins` before copying the new one.
 3. Press **Win + R**, open `%APPDATA%\HotSpot\StreamDock\plugins\` and copy the entire
    `com.nekit678.wave-link.sdPlugin` folder into it. The folder should contain
    `manifest.json` and `WaveLinkPlugin.exe` side by side.
@@ -38,7 +42,7 @@ Download the matching `.zip.sha256` file. Open PowerShell in the folder containi
 files and run the following commands, adjusting the version for your download.
 
 ```powershell
-$zip = 'WaveLink-0.1.2-windows-x64.zip'
+$zip = 'WaveLink-0.2.0-windows-x64.zip'
 $expected = ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $zip -Algorithm SHA256).Hash -eq $expected
 ```
@@ -47,28 +51,44 @@ Continue only if the result is `True`. The checksum detects file changes. It is 
 
 </details>
 
-## First key
+## Soundboard
 
-To lower music on stream without changing your monitor mix, drag **Channel Level**
-onto a key. Choose **Music** under **Channel** and **Stream** under **Mix**.
-Select **Set**, move the slider to **25%** and set **Fading** to **1.5s**.
-Press the key to hear the transition in the stream mix. Use the channel and mix names from your setup.
+Add sounds in **Wave Link 3.5 or later**, then drag **Soundboard** onto a Stream Dock key.
+Choose how the key picks a sound.
 
-<img src="docs/assets/channel-level.png" width="420" alt="Channel Level settings for fading Music to 25% in the Stream mix over 1.5 seconds">
+- **Play** uses the clip you select under **Sound**. A new key defaults to the first sound in
+  your library. In the example, the key plays **Applause** from the **Reactions** category.
+- **Shuffle** picks a random clip from the selected **Category**. Choose a category such as
+  **Reactions**, **All sounds** for the whole library or **Uncategorized** for ungrouped clips.
 
-## Actions
+<img src="docs/assets/soundboard.png" width="660" alt="Play with Applause selected and a green playback ring on the key. Shuffle with the Reactions category selected.">
+
+The key shows an emoji or your custom artwork. A green ring tracks playback.
+In Wave Link, trim the clip, set its volume and output, and choose what happens when you press the key again.
+
+## Level controls
+
+These three actions work with **Wave Link 3.x**.
 
 | Action | What it controls | Example |
 | --- | --- | --- |
 | **Channel Level** | One channel in one mix. Choose **All** for the channel's global level and mute. | Mute the microphone on stream only. |
 | **Mix Level** | Master level and mute of a complete mix. | Turn down everything in Monitor. |
 | **Output Level** | A physical output listed under **Device**. Each adjustable output has its own entry. | Change the volume of a pair of speakers. |
-| **Soundboard** | A key that plays one sound or shuffles a group of sounds in Wave Link 3.5 or later. | Trigger applause or play a random effect. |
 
-### Level controls
+### First key
+
+To lower music on stream without changing your monitor mix, drag **Channel Level**
+onto a key. Choose **Music** under **Channel** and **Stream** under **Mix**.
+Select **Set**, move the slider to **25%** and set **Fading** to **1.5s**.
+Press the key to hear the transition in the stream mix. Use the channel and mix names from your setup.
+
+<img src="docs/assets/channel-level.png" width="660" alt="Channel Level settings and key for fading Music to 25% in the Stream mix over 1.5 seconds">
 
 **Channel Level** starts with the first available channel and its first mix. If the channel
 has no mixes, the plugin selects **All**. Check the selection before going live.
+
+### Keys, dials and Touch Bar
 
 | Control | How it works |
 | --- | --- |
@@ -81,26 +101,16 @@ A red key border means the target is muted. For **Adjust**, **Static** shows the
 switches to a white volume indicator for two seconds after you turn the dial.
 You can also select **Level meter** or **Volume slider** alone.
 
-### Soundboard
-
-Add sounds in **Wave Link 3.5 or later**, then drag **Soundboard** onto a Stream Dock key.
-Choose **Play** and select a **Sound**. A new key uses the first sound in the library.
-For a random sound, choose **Shuffle** and select **All sounds**, **Uncategorized** or a named category.
-
-The key centers a Wave Link emoji above the label or fills the key with your custom artwork.
-A green ring shows playback progress.
-Wave Link handles volume, trim, routing and what happens when you press the key again.
-If you delete the selected sound or category, the key keeps its selection and waits for you
-to restore it or choose a replacement.
-
 ## Troubleshooting
 
 - **No Wave Link category** — check the installation path for an extra folder around the
   `.sdPlugin` directory. Fully quit and reopen Stream Dock.
 - **Empty lists** — start Wave Link 3.x and reopen the action settings. The plugin retries the connection automatically.
-- **Selection marked unavailable** — the plugin remembers it. Restore the channel, mix or output in Wave Link, or select a replacement.
-- **Updating or removing** — quit Stream Dock and move the old `.sdPlugin` folder outside `plugins`.
-  For an update, copy in the new folder. Restart Stream Dock.
+- **Soundboard missing or empty** — check that you installed plugin v0.2.0 or later.
+  Open Wave Link 3.5 or later and add sounds to the library or the selected category.
+- **Selection marked unavailable** — the plugin remembers it. Restore the channel, mix, output,
+  sound or category in Wave Link, or select a replacement.
+- **Removing the plugin** — quit Stream Dock, move the `.sdPlugin` folder outside `plugins` and restart Stream Dock.
 
 [Report a problem](https://github.com/Nekit678/ElgatoWaveLinkPlugin/issues/new/choose)
 with the device model, software versions and steps to reproduce it. Remove personal data from screenshots
