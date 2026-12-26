@@ -6,7 +6,7 @@ from dataclasses import replace
 from html import escape
 from typing import Any
 
-from mirabox_sdk import Controller, SendToPluginEvent
+from mirabox_sdk import Controller, JsonObject, SendToPluginEvent
 
 from ..action_registry import register_action
 from ..contracts import MixState, WaveLinkPort
@@ -247,17 +247,10 @@ class MixLevelAction(LevelControlAction[MixLevelSettings, MixState, MixState | N
         assert mix is not None
         return wave_link.adjust_mix_level(mix.id, adjustment), "adjust mix level"
 
-    def _send_items_to_property_inspector(
-        self,
-        mixes: tuple[MixState, ...] | None = None,
-    ) -> None:
-        if mixes is None:
-            wave_link = self._wave_link
-            mixes = wave_link.mixes if wave_link is not None else ()
-        self._send_property_inspector_message(
+    def _property_inspector_payload(self, mixes: tuple[MixState, ...]) -> JsonObject:
+        return MIXES_MESSAGE_CODEC.encode(
             MixesMessage(
                 mixes=tuple(MixOption(id=mix.id, name=mix.name) for mix in mixes),
                 selected_mix_id=self.settings.mix_id or "",
-            ),
-            MIXES_MESSAGE_CODEC,
+            )
         )

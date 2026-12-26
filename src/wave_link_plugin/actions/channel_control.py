@@ -6,7 +6,7 @@ from dataclasses import replace
 from html import escape
 from typing import Any
 
-from mirabox_sdk import Controller, SendToPluginEvent
+from mirabox_sdk import Controller, JsonObject, SendToPluginEvent
 
 from ..action_registry import register_action
 from ..contracts import ChannelMixState, ChannelState, WaveLinkPort
@@ -493,14 +493,8 @@ class ChannelControlAction(
             "adjust channel mix level",
         )
 
-    def _send_items_to_property_inspector(
-        self,
-        channels: tuple[ChannelState, ...] | None = None,
-    ) -> None:
-        if channels is None:
-            wave_link = self._wave_link
-            channels = wave_link.channels if wave_link is not None else ()
-        self._send_property_inspector_message(
+    def _property_inspector_payload(self, channels: tuple[ChannelState, ...]) -> JsonObject:
+        return CHANNELS_MESSAGE_CODEC.encode(
             ChannelsMessage(
                 channels=tuple(
                     ChannelOption(
@@ -518,6 +512,5 @@ class ChannelControlAction(
                 ),
                 selected_channel_id=self.settings.channel_id or "",
                 selected_mix_id=self.settings.mix_id or "",
-            ),
-            CHANNELS_MESSAGE_CODEC,
+            )
         )

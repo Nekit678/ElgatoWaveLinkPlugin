@@ -13,6 +13,8 @@ from mirabox_sdk import (
     JsonCodecDecodeError,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
+    PropertyInspectorMessage,
+    SendToPluginEvent,
     TouchTapEvent,
     WillAppearEvent,
 )
@@ -425,6 +427,37 @@ class OutputLevelActionTests(unittest.TestCase):
         )
         self.assertEqual(payload["selectedDeviceId"], "interface")
         self.assertEqual(payload["selectedOutputId"], "headphones")
+
+    def test_explicit_requests_resend_unchanged_outputs(self) -> None:
+        action = self.create_action()
+        action.on_will_appear(self.will_appear_event())
+        action.on_property_inspector_did_appear(
+            PropertyInspectorDidAppearEvent(
+                action=ACTION_UUID,
+                context="context",
+                device="device-uuid",
+            )
+        )
+        initial = self.messages("sendToPropertyInspector")[-1]
+        expected = [initial]
+
+        for controller in ("Keypad", "Keypad", "Knob"):
+            action.on_send_to_plugin(
+                SendToPluginEvent(
+                    action=ACTION_UUID,
+                    context="context",
+                    device="device-uuid",
+                    message=PropertyInspectorMessage(
+                        "getOutputs",
+                        {"event": "getOutputs", "controller": controller},
+                    ),
+                )
+            )
+            expected.append(initial)
+            self.assertEqual(self.messages("sendToPropertyInspector"), expected)
+
+        self.wave_link.publish(self.wave_link.outputs)
+        self.assertEqual(self.messages("sendToPropertyInspector"), expected)
 
     def test_encoder_press_rotation_and_meter_feedback(self) -> None:
         action = self.create_action(

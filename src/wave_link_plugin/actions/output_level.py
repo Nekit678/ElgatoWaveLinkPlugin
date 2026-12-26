@@ -5,7 +5,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 
-from mirabox_sdk import Controller, SendToPluginEvent
+from mirabox_sdk import Controller, JsonObject, SendToPluginEvent
 
 from ..action_registry import register_action
 from ..contracts import OutputState, WaveLinkPort
@@ -253,14 +253,8 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
             "adjust output level",
         )
 
-    def _send_items_to_property_inspector(
-        self,
-        outputs: tuple[OutputState, ...] | None = None,
-    ) -> None:
-        if outputs is None:
-            wave_link = self._wave_link
-            outputs = wave_link.outputs if wave_link is not None else ()
-        self._send_property_inspector_message(
+    def _property_inspector_payload(self, outputs: tuple[OutputState, ...]) -> JsonObject:
+        return OUTPUTS_MESSAGE_CODEC.encode(
             OutputsMessage(
                 outputs=tuple(
                     OutputOption(
@@ -272,6 +266,5 @@ class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, Out
                 ),
                 selected_device_id=self.settings.device_id or "",
                 selected_output_id=self.settings.output_id or "",
-            ),
-            OUTPUTS_MESSAGE_CODEC,
+            )
         )

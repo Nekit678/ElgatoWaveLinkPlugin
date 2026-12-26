@@ -7,7 +7,7 @@ import logging
 from abc import abstractmethod
 from concurrent.futures import CancelledError, Future
 from dataclasses import dataclass
-from threading import Timer
+from threading import Lock, Timer
 from typing import Any, Generic, TypeVar
 
 from mirabox_sdk import (
@@ -16,7 +16,6 @@ from mirabox_sdk import (
     DialDownEvent,
     DialRotateEvent,
     DidReceiveSettingsEvent,
-    JsonCodec,
     JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
@@ -80,6 +79,7 @@ class LevelControlAction(
         self._last_key_feedback: tuple[object, ...] | None = None
         self._last_key_image: str | None = None
         self._last_display_feedback: tuple[object, ...] | None = None
+        self._property_inspector_lock = Lock()
         self._property_inspector_visible = False
         self._last_property_inspector_payload: JsonObject | None = None
 
@@ -96,8 +96,7 @@ class LevelControlAction(
 
     def on_will_disappear(self, _event: WillDisappearEvent | None = None) -> None:
         self._cancel_volume_preview()
-        self._property_inspector_visible = False
-        self._last_property_inspector_payload = None
+        self._set_property_inspector_visible(False)
         wave_link = self._wave_link
         if wave_link is None:
             return
@@ -150,16 +149,14 @@ class LevelControlAction(
         self,
         _event: PropertyInspectorDidAppearEvent,
     ) -> None:
-        self._property_inspector_visible = True
-        self._last_property_inspector_payload = None
+        self._set_property_inspector_visible(True)
         self._sync_property_inspector()
 
     def on_property_inspector_did_disappear(
         self,
         _event: PropertyInspectorDidDisappearEvent,
     ) -> None:
-        self._property_inspector_visible = False
-        self._last_property_inspector_payload = None
+        self._set_property_inspector_visible(False)
 
     def on_send_to_plugin(self, event: SendToPluginEvent) -> None:
         if event.message.name != self._request_name:
@@ -174,10 +171,11 @@ class LevelControlAction(
             and self._update_controller(requested_controller, authoritative=True)
         )
         wave_link = self._wave_link
+        # The inspector may have connected after the initial list was sent.
         if controller_changed and wave_link is not None:
-            self._apply_items(self._items(wave_link))
+            self._apply_items(self._items(wave_link), force_inspector_update=True)
         else:
-            self._sync_property_inspector()
+            self._sync_property_inspector(force=True)
         if wave_link is not None:
             self._watch(self._refresh_items(wave_link), self._refresh_operation)
 
@@ -229,7 +227,9 @@ class LevelControlAction(
         self._level_meter = max(0.0, min(1.0, level))
         self._set_display_feedback(self._resolve_selection(self._items(wave_link)))
 
-    def _apply_items(self, items: tuple[ItemT, ...]) -> None:
+    def _apply_items(
+        self, items: tuple[ItemT, ...], *, force_inspector_update: bool = False
+    ) -> None:
         selection = self._resolve_selection(items)
         target = self._display_target(selection)
         if target.meter_key != self._meter_key:
@@ -244,7 +244,7 @@ class LevelControlAction(
             self._last_state = state
         self._set_key_image(selection, target)
         self._set_display_feedback(selection)
-        self._sync_property_inspector(items)
+        self._sync_property_inspector(items, force=force_inspector_update)
 
     def _set_key_image(self, selection: SelectionT, target: LevelDisplayTarget) -> None:
         if self._controller is not Controller.KEYPAD:
@@ -437,22 +437,29 @@ class LevelControlAction(
         self._last_key_image = None
         self._last_display_feedback = None
 
-    def _sync_property_inspector(self, items: tuple[ItemT, ...] | None = None) -> None:
-        if self._property_inspector_visible:
-            self._send_items_to_property_inspector(items)
+    def _set_property_inspector_visible(self, visible: bool) -> None:
+        with self._property_inspector_lock:
+            self._property_inspector_visible = visible
+            self._last_property_inspector_payload = None
 
-    def _send_property_inspector_message(
+    def _sync_property_inspector(
         self,
-        payload: Any,
-        codec: JsonCodec[Any],
+        items: tuple[ItemT, ...] | None = None,
+        *,
+        force: bool = False,
     ) -> None:
-        if not self._property_inspector_visible:
-            return
-        wire_payload = codec.encode(payload)
-        if wire_payload == self._last_property_inspector_payload:
-            return
-        self.send_to_property_inspector(wire_payload)
-        self._last_property_inspector_payload = wire_payload
+        # Wave Link callbacks can run while Stream Dock is sending the initial list.
+        with self._property_inspector_lock:
+            if not self._property_inspector_visible:
+                return
+            if items is None:
+                wave_link = self._wave_link
+                items = self._items(wave_link) if wave_link is not None else ()
+            wire_payload = self._property_inspector_payload(items)
+            if not force and wire_payload == self._last_property_inspector_payload:
+                return
+            self.send_to_property_inspector(wire_payload)
+            self._last_property_inspector_payload = wire_payload
 
     def _watch(self, future: Future[Any], operation: str) -> None:
         def completed(result: Future[Any]) -> None:
@@ -516,10 +523,7 @@ class LevelControlAction(
     ) -> str: ...
 
     @abstractmethod
-    def _send_items_to_property_inspector(
-        self,
-        items: tuple[ItemT, ...] | None = None,
-    ) -> None: ...
+    def _property_inspector_payload(self, items: tuple[ItemT, ...]) -> JsonObject: ...
 
     @abstractmethod
     def _toggle_mute_operation(
