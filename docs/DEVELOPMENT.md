@@ -169,8 +169,43 @@ Workflow Release сверяет тег с версией проекта, соб�
 com.nekit678.wave-link.sdPlugin/  manifest и ресурсы плагина
 src/wave_link_plugin/             Python-пакет
 src/wave_link_plugin/actions/     реализации действий
+src/wave_link_plugin_next/        новая реализация плагина
 tests/                            автоматические проверки
 scripts/                          упаковка релиза и служебные сценарии
 .github/workflows/                CI и публикация GitHub Releases
 build.spec                        конфигурация PyInstaller
+```
+
+### Модели новой реализации
+
+Пакет `wave_link_plugin_next` развивается отдельно. Точка входа CLI и сборка
+Windows по-прежнему используют `wave_link_plugin`.
+
+[Модели Domain](../src/wave_link_plugin_next/domain/models.py) зависят только
+от стандартной библиотеки. Каждый снимок хранит громкость от 0 до 1 включительно
+и независимый флаг `is_muted`. Для изменения снимка используйте `dataclasses.replace`.
+
+- `ChannelState` хранит общий уровень канала и упорядоченный кортеж `mixes`.
+  Кортеж может быть пустым.
+- `ChannelMixState.id` указывает на микс. Уровень и флаг отключения звука
+  относятся к этому каналу в миксе. Мастер-уровень самого микса хранит `MixState`.
+- `OutputState` определяет физический выход по паре `device_id` и `output_id`.
+
+### Расчёт громкости
+
+[Модуль levels.py](../src/wave_link_plugin_next/domain/levels.py) использует одну
+шкалу для всех четырёх целей. `validate_level` принимает громкость от 0 до 1,
+`validate_fade_seconds` — время от 0 до 5 секунд. `adjust_level` прибавляет
+поправку от −1 до 1 и ограничивает результат диапазоном громкости.
+
+`fade_steps` возвращает кортеж пар `(задержка перед записью в секундах, громкость)`.
+При нулевой длительности или совпадении уровней нужна одна запись без задержки.
+В остальных случаях переход делится на равные интервалы до 0,1 с. Последний шаг
+всегда содержит точное целевое значение. Ожидание и запись выполняет вызывающий код.
+
+```python
+from wave_link_plugin_next.domain.levels import adjust_level, fade_steps
+
+assert adjust_level(0.98, 0.05) == 1.0
+assert fade_steps(0.8, 0.6, 0.2) == ((0.1, 0.7), (0.1, 0.6))
 ```
