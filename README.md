@@ -38,6 +38,11 @@ master-уровень поворотом и переключает mute нажа
 динамическим значением. Энкодер и Touch Bar используют те же варианты level
 meter/volume slider, что и Channel Level с Mix Level.
 
+Если выбранный канал, микс или выход исчезает из Wave Link, в списке
+появляется пометка **unavailable**. Плагин сохраняет выбор и автоматически
+возобновляет управление после восстановления связи. Можно сразу выбрать
+другой вариант, даже если он единственный в списке.
+
 ## Архитектура
 
 Плагин использует [`mirabox-stream-dock-sdk` 0.5.0](https://github.com/Nekit678/MiraboxStreamDockSDK/tree/v0.5.0).
@@ -76,8 +81,8 @@ SDK управляет WebSocket-соединением, регистрацие�
 `allow_unknown=False`.
 
 Property Inspector загружает общий клиент `property-inspector/mirabox-sdk.js`
-из SDK, затем `connection.js` и сценарий действия. Поля настроек доступны после
-события `connected` и блокируются при разрыве связи. Через объект
+из SDK, затем `connection.js`, `target-select.js` и сценарий действия.
+Поля настроек доступны после события `connected` и блокируются при разрыве связи. Через объект
 `MiraBoxPropertyInspector` сценарий отправляет запросы действию методом
 `sendToPlugin()` и сохраняет настройки методом `setSettings()`.
 
@@ -122,6 +127,10 @@ python -m compileall -q src
 ruff check src tests
 ruff format --check src tests
 ```
+
+Тест списков Property Inspector запускает Chrome или Chromium без графического
+интерфейса. Если тест не находит браузер ни в `PATH`, ни в стандартном
+каталоге Chrome в Windows, он пропускается.
 
 ## Сборка
 

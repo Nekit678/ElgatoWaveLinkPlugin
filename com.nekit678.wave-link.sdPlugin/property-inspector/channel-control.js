@@ -20,7 +20,7 @@
   const style = document.getElementById("style");
   const status = document.getElementById("status");
   let settings = {};
-  let availableChannels = [];
+  let availableChannels = null;
   let isEncoder = false;
   let isTouchBar = false;
 
@@ -116,12 +116,10 @@
   }
 
   function updateStatus() {
-    if (channelSelect.disabled) {
-      status.textContent = "No Wave Link channels are available.";
-      return;
-    }
-    if (mixSelect.disabled) {
-      status.textContent = "This channel is not available in any mix.";
+    const warning = targetWarning(channelSelect, "channel", "No Wave Link channels are available.")
+      || targetWarning(mixSelect, "mix", "This channel is not available in any mix.");
+    if (warning) {
+      status.textContent = warning;
       return;
     }
     if (isEncoder) {
@@ -146,44 +144,12 @@
       : "Press the key or dial to mute or unmute this channel in the selected mix.";
   }
 
-  function renderMixes(channel, selectedMixId) {
-    const mixes = Array.isArray(channel?.mixes) ? channel.mixes : [];
-    mixSelect.replaceChildren();
-
-    for (const mix of mixes) {
-      if (typeof mix?.id !== "string" || typeof mix?.name !== "string") {
-        continue;
-      }
-      const option = document.createElement("option");
-      option.value = mix.id;
-      option.textContent = mix.name;
-      option.selected = mix.id === selectedMixId;
-      mixSelect.append(option);
-    }
-
-    mixSelect.disabled = mixSelect.options.length === 0;
-  }
-
-  function renderChannels(payload) {
-    availableChannels = Array.isArray(payload.channels) ? payload.channels : [];
-    const selectedChannelId = payload.selectedChannelId || settings.channelId || "";
-    const selectedMixId = payload.selectedMixId || settings.mixId || "";
-    channelSelect.replaceChildren();
-
-    for (const channel of availableChannels) {
-      if (typeof channel?.id !== "string" || typeof channel?.name !== "string") {
-        continue;
-      }
-      const option = document.createElement("option");
-      option.value = channel.id;
-      option.textContent = channel.name;
-      option.selected = channel.id === selectedChannelId;
-      channelSelect.append(option);
-    }
-
-    channelSelect.disabled = channelSelect.options.length === 0;
+  function renderChannels(payload = {}) {
+    const selectedChannelId = payload.selectedChannelId || settings.channelId;
+    const selectedMixId = payload.selectedMixId || settings.mixId;
+    renderTargetOptions(channelSelect, availableChannels, selectedChannelId, "Channel unavailable");
     const channel = availableChannels.find((item) => item.id === channelSelect.value);
-    renderMixes(channel, selectedMixId);
+    renderTargetOptions(mixSelect, channel?.mixes || [], channel && selectedMixId, "Mix unavailable");
     updateStatus();
   }
 
@@ -213,22 +179,23 @@
 
   channelSelect.addEventListener("change", () => {
     const channel = availableChannels.find((item) => item.id === channelSelect.value);
-    const firstMixId = Array.isArray(channel?.mixes)
-      ? channel.mixes.find((mix) => mix?.id !== "all")?.id || channel.mixes[0]?.id
-      : undefined;
-    settings = { ...settings, channelId: channelSelect.value };
+    if (!channel) {
+      return;
+    }
+    const firstMixId = channel.mixes.find((mix) => mix.id !== "all")?.id || channel.mixes[0]?.id;
+    settings = { ...settings, channelId: channel.id };
     if (typeof firstMixId === "string") {
       settings.mixId = firstMixId;
     } else {
       delete settings.mixId;
     }
-    renderMixes(channel, settings.mixId || "");
-    updateStatus();
+    renderChannels();
     client.setSettings(settings);
   });
 
   mixSelect.addEventListener("change", () => {
-    settings = { ...settings, mixId: mixSelect.value };
+    settings = { ...settings, channelId: channelSelect.value, mixId: mixSelect.value };
+    renderChannels();
     client.setSettings(settings);
   });
 
@@ -250,17 +217,17 @@
   client.on("didReceiveSettings", () => {
     settings = client.settings;
     renderSettings();
-    if (availableChannels.length > 0) {
-      renderChannels({
-        channels: availableChannels,
-        selectedChannelId: settings.channelId,
-        selectedMixId: settings.mixId,
-      });
+    if (availableChannels) {
+      renderChannels();
     }
   });
 
   client.on("sendToPropertyInspector", (message) => {
     if (message.payload?.event === "channels") {
+      availableChannels = validTargetOptions(message.payload.channels).map((channel) => ({
+        ...channel,
+        mixes: validTargetOptions(channel.mixes),
+      }));
       renderChannels(message.payload);
     }
   });

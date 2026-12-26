@@ -19,7 +19,7 @@
   const style = document.getElementById("style");
   const status = document.getElementById("status");
   let settings = {};
-  let availableOutputs = [];
+  let availableOutputs = null;
   let isEncoder = false;
   let isTouchBar = false;
 
@@ -43,8 +43,8 @@
     return typeInputs.find((input) => input.checked)?.value || "mute";
   }
 
-  function outputKey(output) {
-    return JSON.stringify([output.deviceId, output.outputId]);
+  function outputKey(deviceId, outputId) {
+    return JSON.stringify([deviceId, outputId]);
   }
 
   function updateRangeLabels() {
@@ -119,8 +119,9 @@
   }
 
   function updateStatus() {
-    if (deviceSelect.disabled) {
-      status.textContent = "No controllable output devices are available.";
+    const warning = targetWarning(deviceSelect, "output", "No controllable output devices are available.");
+    if (warning) {
+      status.textContent = warning;
       return;
     }
     if (isEncoder) {
@@ -143,27 +144,13 @@
     status.textContent = "Press the key or dial to mute or unmute this output.";
   }
 
-  function renderOutputs(payload) {
-    availableOutputs = Array.isArray(payload.outputs) ? payload.outputs : [];
-    const selectedDeviceId = payload.selectedDeviceId || settings.outputDeviceId || "";
-    const selectedOutputId = payload.selectedOutputId || settings.outputId || "";
-    deviceSelect.replaceChildren();
-    for (const output of availableOutputs) {
-      if (
-        typeof output?.deviceId !== "string" ||
-        typeof output?.outputId !== "string" ||
-        typeof output?.name !== "string"
-      ) {
-        continue;
-      }
-      const option = document.createElement("option");
-      option.value = outputKey(output);
-      option.textContent = output.name;
-      option.selected =
-        output.deviceId === selectedDeviceId && output.outputId === selectedOutputId;
-      deviceSelect.append(option);
-    }
-    deviceSelect.disabled = deviceSelect.options.length === 0;
+  function renderOutputs(payload = {}) {
+    const deviceId = payload.selectedDeviceId || settings.outputDeviceId;
+    const outputId = payload.selectedOutputId || settings.outputId;
+    const selectedKey = deviceId && outputId
+      ? outputKey(deviceId, outputId)
+      : availableOutputs.find((item) => item.deviceId === deviceId || item.outputId === outputId)?.id;
+    renderTargetOptions(deviceSelect, availableOutputs, selectedKey, "Output unavailable");
     updateStatus();
   }
 
@@ -190,7 +177,7 @@
   style.addEventListener("change", saveControlSettings);
 
   deviceSelect.addEventListener("change", () => {
-    const output = availableOutputs.find((item) => outputKey(item) === deviceSelect.value);
+    const output = availableOutputs.find((item) => item.id === deviceSelect.value);
     if (!output) {
       return;
     }
@@ -199,7 +186,7 @@
       outputDeviceId: output.deviceId,
       outputId: output.outputId,
     };
-    updateStatus();
+    renderOutputs();
     client.setSettings(settings);
   });
 
@@ -221,17 +208,21 @@
   client.on("didReceiveSettings", () => {
     settings = client.settings;
     renderSettings();
-    if (availableOutputs.length > 0) {
-      renderOutputs({
-        outputs: availableOutputs,
-        selectedDeviceId: settings.outputDeviceId,
-        selectedOutputId: settings.outputId,
-      });
+    if (availableOutputs) {
+      renderOutputs();
     }
   });
 
   client.on("sendToPropertyInspector", (message) => {
     if (message.payload?.event === "outputs") {
+      const outputs = Array.isArray(message.payload.outputs) ? message.payload.outputs : [];
+      availableOutputs = outputs
+        .filter((output) =>
+          typeof output?.deviceId === "string" &&
+          typeof output.outputId === "string" &&
+          typeof output.name === "string"
+        )
+        .map((output) => ({ ...output, id: outputKey(output.deviceId, output.outputId) }));
       renderOutputs(message.payload);
     }
   });

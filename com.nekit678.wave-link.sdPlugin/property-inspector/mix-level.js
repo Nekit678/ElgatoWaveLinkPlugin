@@ -19,7 +19,7 @@
   const style = document.getElementById("style");
   const status = document.getElementById("status");
   let settings = {};
-  let availableMixes = [];
+  let availableMixes = null;
   let isEncoder = false;
   let isTouchBar = false;
 
@@ -115,8 +115,9 @@
   }
 
   function updateStatus() {
-    if (mixSelect.disabled) {
-      status.textContent = "No Wave Link mixes are available.";
+    const warning = targetWarning(mixSelect, "mix", "No Wave Link mixes are available.");
+    if (warning) {
+      status.textContent = warning;
       return;
     }
     if (isEncoder) {
@@ -139,21 +140,9 @@
     status.textContent = "Press the key or dial to mute or unmute this mix.";
   }
 
-  function renderMixes(payload) {
-    availableMixes = Array.isArray(payload.mixes) ? payload.mixes : [];
-    const selectedMixId = payload.selectedMixId || settings.mixId || "";
-    mixSelect.replaceChildren();
-    for (const mix of availableMixes) {
-      if (typeof mix?.id !== "string" || typeof mix?.name !== "string") {
-        continue;
-      }
-      const option = document.createElement("option");
-      option.value = mix.id;
-      option.textContent = mix.name;
-      option.selected = mix.id === selectedMixId;
-      mixSelect.append(option);
-    }
-    mixSelect.disabled = mixSelect.options.length === 0;
+  function renderMixes(payload = {}) {
+    const selectedMixId = payload.selectedMixId || settings.mixId;
+    renderTargetOptions(mixSelect, availableMixes, selectedMixId, "Mix unavailable");
     updateStatus();
   }
 
@@ -181,7 +170,7 @@
 
   mixSelect.addEventListener("change", () => {
     settings = { ...settings, mixId: mixSelect.value };
-    updateStatus();
+    renderMixes();
     client.setSettings(settings);
   });
 
@@ -203,13 +192,14 @@
   client.on("didReceiveSettings", () => {
     settings = client.settings;
     renderSettings();
-    if (availableMixes.length > 0) {
-      renderMixes({ mixes: availableMixes, selectedMixId: settings.mixId });
+    if (availableMixes) {
+      renderMixes();
     }
   });
 
   client.on("sendToPropertyInspector", (message) => {
     if (message.payload?.event === "mixes") {
+      availableMixes = validTargetOptions(message.payload.mixes);
       renderMixes(message.payload);
     }
   });
