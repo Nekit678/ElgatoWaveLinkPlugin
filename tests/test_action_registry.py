@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock
 
-from mirabox_sdk import StreamDockCommand
+from mirabox_sdk.testing import FakeStreamDockSender
 
 from wave_link_plugin import actions  # noqa: F401
 from wave_link_plugin.action_registry import create_action, registered_action_uuids
@@ -18,11 +18,6 @@ from wave_link_plugin.contracts import ActionDependencies
 ACTION_UUID = "com.nekit678.wave-link.channel-control"
 MIX_LEVEL_ACTION_UUID = "com.nekit678.wave-link.mix-level"
 OUTPUT_LEVEL_ACTION_UUID = "com.nekit678.wave-link.output-level"
-
-
-class FakeStreamDockSender:
-    def send(self, _command: StreamDockCommand) -> None:
-        pass
 
 
 class ActionRegistryTests(unittest.TestCase):

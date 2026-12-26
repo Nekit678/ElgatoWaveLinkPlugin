@@ -214,13 +214,14 @@ def _render_touchbar_image(
     )
 
 
-@register_action("com.nekit678.wave-link.channel-control")
+@register_action(
+    "com.nekit678.wave-link.channel-control", settings_codec=CHANNEL_CONTROL_SETTINGS_CODEC
+)
 class ChannelControlAction(
     LevelControlAction[ChannelControlSettings, ChannelState, ChannelSelection]
 ):
     """Control and display one Wave Link channel's state within a mix."""
 
-    settings_codec = CHANNEL_CONTROL_SETTINGS_CODEC
     _request_name = "getChannels"
     _refresh_operation = "refresh Wave Link channels"
     _logger = logger

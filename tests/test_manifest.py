@@ -5,6 +5,7 @@ import re
 import tomllib
 import unittest
 from pathlib import Path
+from typing import Any, ClassVar
 
 from mirabox_sdk import property_inspector_client_bytes
 
@@ -16,6 +17,9 @@ UUID_PATTERN = re.compile(r"^[a-z0-9.-]+$")
 
 
 class ManifestTests(unittest.TestCase):
+    manifest: ClassVar[dict[str, Any]]
+    pyproject: ClassVar[dict[str, Any]]
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -44,6 +48,16 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(action=action["UUID"]):
                 self.assertIsInstance(relative_path, str)
                 self.assertTrue((PLUGIN_DIRECTORY / relative_path).is_file())
+
+    def test_all_inspectors_load_connection_handlers_before_action_scripts(self) -> None:
+        for action in self.manifest["Actions"]:
+            with self.subTest(action=action["UUID"]):
+                page = PLUGIN_DIRECTORY / action["PropertyInspectorPath"]
+                html = page.read_text(encoding="utf-8")
+                self.assertTrue((page.parent / "connection.js").is_file())
+                handlers = html.index('src="connection.js"')
+                self.assertLess(html.index('src="mirabox-sdk.js"'), handlers)
+                self.assertLess(handlers, html.index(f'src="{page.stem}.js"'))
 
     def test_channel_control_property_inspector_supports_mute_set_and_adjust(self) -> None:
         inspector_directory = PLUGIN_DIRECTORY / "property-inspector"

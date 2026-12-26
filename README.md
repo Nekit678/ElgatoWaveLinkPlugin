@@ -40,56 +40,32 @@ meter/volume slider, что и Channel Level с Mix Level.
 
 ## Архитектура
 
-Плагин собран как модульный монолит с явными границами:
+Плагин использует [`mirabox-stream-dock-sdk` 0.5.0](https://github.com/Nekit678/MiraboxStreamDockSDK/tree/v0.5.0).
+SDK управляет WebSocket-соединением, регистрацией в Stream Dock и доставкой
+событий действиям. Формат сообщений описан в разделах
+[Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
+[Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK.
 
-- [`mirabox-stream-dock-sdk`](https://github.com/Nekit678/MiraboxStreamDockSDK)
-  предоставляет объектные модели событий и команд, публичные протоколы,
-  WebSocket-транспорт с опциональным экспериментальным runtime-адаптером из
-  `mirabox_sdk.experimental`, базовый `Action`, реестр actions, полный runtime
-  плагина и общий CLI-runner согласно разделам
-  [Received Events](https://sdk.key123.vip/en/guide/events-received.html) и
-  [Events Sent](https://sdk.key123.vip/en/guide/events-sent.html) MiraBox Space Plugin SDK;
-- `contracts.py` содержит контракты сервиса Wave Link и общие модели каналов,
-  миксов и физических выходов;
-- `plugin.py` только связывает универсальный runtime с сервисом Wave Link;
-- `actions/` содержит сценарии конкретных действий;
-- `wave_link.py` изолирует `wavelink-adapter`, фоновый event loop и состояние каналов,
-  миксов и физических выходов.
+При запуске `run_plugin_cli()` проверяет аргументы Stream Dock и вызывает
+`build_application()` из `bootstrap.py`. Фабрика создаёт один `WaveLinkService`
+и передаёт его вместе с реестром действий в `create_stream_dock_application()`.
+Полученное приложение `StreamDockApplication` запускает сервис до подключения
+и останавливает его после завершения обработчиков. При выходе CLI вызывает
+`stop()` и проверяет результат остановки.
 
-Конкретные адаптеры создаются только в `bootstrap.py`. Actions получают узкие
-зависимости через `ActionDependencies` и не зависят от класса `Plugin`.
-Подключение к Stream Dock создаётся через
-`create_experimental_stream_dock_connection()`, поэтому плагин явно использует
-экспериментальную транспортную границу SDK.
-Реализации явно наследуют соответствующие протоколы с абстрактными методами,
-поэтому незавершённую реализацию нельзя создать.
+- `contracts.py` определяет интерфейс сервиса Wave Link и модели каналов,
+  миксов и физических выходов. Каждое действие получает через `ActionDependencies`
+  общий сервис и отправителя команд из `ApplicationContext.stream_dock`.
+- `actions/` содержит реализации действий. При импорте пакета декораторы
+  `@register_action(..., settings_codec=...)` связывают UUID из манифеста
+  с классами и кодеками настроек в `ACTION_REGISTRY`.
+- `wave_link.py` изолирует `wavelink-adapter`, фоновый цикл событий и состояние
+  каналов, миксов и физических выходов.
 
-`ActionRegistry` принадлежит конкретному приложению, поэтому регистрации разных
-плагинов не протекают друг в друга. `StreamDockPlugin` выполняет регистрацию в
-Stream Dock, создаёт и удаляет actions, декодирует settings, маршрутизирует все
-action- и global-события и управляет подключёнными lifecycle-сервисами. Сервисы
-запускаются в порядке объявления и останавливаются в обратном порядке; при
-частичной ошибке запуска останавливаются только уже запущенные сервисы.
-Ошибка одного action при обработке broadcast-события логируется вместе с его
-UUID и context и не мешает доставить событие остальным actions.
-
-`parse_plugin_cli_arguments()` и `run_plugin_cli()` закрывают стандартный запуск
-исполняемого файла: разбирают и проверяют аргументы Stream Dock, создают
-приложение через переданную фабрику и гарантируют его остановку. Поэтому для
-нового плагина достаточно определить контейнер зависимостей, зарегистрировать
-наследников `Action`, передать реестр и доменные сервисы в `StreamDockPlugin`, а
-затем вызвать `run_plugin_cli()` со своей bootstrap-фабрикой. Wire-протокол,
-dispatch и lifecycle повторно реализовывать не требуется.
-
-Во внешнем пакете `mirabox_sdk` код разделён по назначению: `events.py` содержит входящие
-объектные модели, `commands.py` — исходящие команды, `parser.py` — строгую
-проверку JSON, `errors.py` — диагностические исключения, `connection.py` —
-WebSocket-транспорт, `action.py` и `action_registry.py` — модель и реестр
-actions, `plugin.py` — runtime и dispatch, а `cli.py` — стандартный запуск.
-`registration.py` преобразует параметры запуска и `-info` в
-`PluginLaunchArguments` с вложенными объектными моделями. `codecs.py` задаёт
-универсальный `JsonCodec[T]`, с помощью которого plugin-specific settings и
-сообщения Property Inspector преобразуются из wire-JSON в полноценные объекты.
+В тестах создавайте действия через `ACTION_REGISTRY.create()`, чтобы применялся
+кодек зарегистрированного UUID. Для проверки команд используется
+`mirabox_sdk.testing.FakeStreamDockSender`, а для воспроизведения событий
+без устройства — `StreamDockHarness`.
 
 `parse_stream_dock_event()` возвращает конкретный класс известного события и
 сообщает точный JSON-путь ошибочного поля через `InvalidFieldError`. Settings
@@ -99,16 +75,18 @@ actions, `plugin.py` — runtime и dispatch, а `cli.py` — стандартн
 `UnknownStreamDockEvent`; при необходимости его можно запретить аргументом
 `allow_unknown=False`.
 
-Property Inspector подключает сгенерированный `property-inspector/mirabox-sdk.js`
-перед своим сценарием. Версия файла проверяется по установленному SDK при
-упаковке релиза; обновить её можно командой
-`mirabox-sdk copy-property-inspector --force
-com.nekit678.wave-link.sdPlugin/property-inspector`. Общий клиент устанавливает
-`connectElgatoStreamDeckSocket`, выполняет WebSocket-регистрацию, хранит
-актуальные settings и изолированно доставляет входящие события подписчикам.
-Конкретный inspector использует глобальный объект `MiraBoxPropertyInspector`:
-подписывается через `on()`, отправляет сообщения action через `sendToPlugin()` и
-сохраняет settings через `setSettings()` или `updateSettings()`.
+Property Inspector загружает общий клиент `property-inspector/mirabox-sdk.js`
+из SDK, затем `connection.js` и сценарий действия. Поля настроек доступны после
+события `connected` и блокируются при разрыве связи. Через объект
+`MiraBoxPropertyInspector` сценарий отправляет запросы действию методом
+`sendToPlugin()` и сохраняет настройки методом `setSettings()`.
+
+Упаковщик сверяет клиент с установленным SDK. При обновлении зависимости
+скопируйте новую версию клиента командой
+
+```powershell
+mirabox-sdk copy-property-inspector --force com.nekit678.wave-link.sdPlugin/property-inspector
+```
 
 ## Требования
 
@@ -153,6 +131,7 @@ PyInstaller не поддерживает кросс-компиляцию, по�
 ```powershell
 python -m PyInstaller build.spec
 Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
+mirabox-sdk validate-plugin com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
 ```
 
 После сборки каталог `com.nekit678.wave-link.sdPlugin` можно скопировать в:
@@ -166,10 +145,9 @@ Copy-Item dist\WaveLinkPlugin.exe com.nekit678.wave-link.sdPlugin\
 
 ## Просмотр обмена в реальном времени
 
-Для входящих и исходящих сообщений между Stream Dock и плагином в
-`logs/plugin.log` записываются диагностические сообщения и метаданные протокола.
-Журнал ограничен по размеру и ротируется автоматически. Полное содержимое
-payload по умолчанию не записывается.
+В `logs/plugin.log` записываются диагностические сообщения плагина и SDK.
+Журнал ограничен по размеру и ротируется автоматически. По умолчанию SDK
+использует уровень INFO и не записывает содержимое сообщений протокола.
 При запуске из исходников следить за обменом можно в PowerShell:
 
 ```powershell
@@ -182,10 +160,9 @@ Get-Content .\logs\plugin.log -Wait -Tail 50
 Get-Content "$env:APPDATA\HotSpot\StreamDock\plugins\com.nekit678.wave-link.sdPlugin\logs\plugin.log" -Wait -Tail 50
 ```
 
-В журнале направление сообщения обозначается как `Stream Dock -> Plugin` или
-`Plugin -> Stream Dock`.
-
-Payload может содержать токены, настройки и другие чувствительные данные.
+На уровне DEBUG SDK помечает входящие сообщения как `direction=inbound`,
+а исходящие — как `direction=outbound`. Содержимое сообщений может включать
+токены, настройки и другие чувствительные данные.
 Чтобы временно включить полное диагностическое логирование, задайте `1` перед
 запуском плагина или Stream Dock из того же окна PowerShell:
 

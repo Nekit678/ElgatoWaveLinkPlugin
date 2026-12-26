@@ -1,32 +1,25 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 from mirabox_sdk import (
-    Controller,
-    Coordinates,
-    DidReceiveSettingsEvent,
-    GetGlobalSettingsCommand,
-    KeyDownEvent,
+    JsonObject,
     PluginLaunchArguments,
-    RegisterPluginCommand,
     RegistrationApplicationInfo,
     RegistrationColors,
     RegistrationInfo,
     RegistrationPluginInfo,
-    StreamDockListener,
+    StreamDockApplication,
     TitleAlignment,
-    TitleParameters,
     TitleParametersDidChangeEvent,
-    TouchTapEvent,
-    WillAppearEvent,
 )
+from mirabox_sdk.testing import StreamDockHarness
 
 from wave_link_plugin.__main__ import main
-from wave_link_plugin.action_registry import ACTION_REGISTRY
+from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.bootstrap import build_application
-from wave_link_plugin.plugin import Plugin
+from wave_link_plugin.contracts import ChannelMixState, ChannelState
 
 
 def launch_arguments() -> PluginLaunchArguments:
@@ -58,197 +51,167 @@ REGISTRATION_INFO_JSON = (
 
 
 class PluginActionLifecycleTests(unittest.TestCase):
-    @staticmethod
-    def plugin_with_action(action: Mock) -> Plugin:
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=Mock(),
-            wave_link=Mock(),
+    def setUp(self) -> None:
+        service = self.enterContext(
+            patch("wave_link_plugin.bootstrap.WaveLinkService", autospec=True)
         )
-        event = WillAppearEvent(
-            action="action-uuid",
-            context="context",
-            device="device-uuid",
-            settings={},
-            coordinates=Coordinates(0, 0),
-            controller=Controller.KEYPAD,
-            is_in_multi_action=False,
-        )
-        with patch.object(ACTION_REGISTRY, "create", return_value=action):
-            plugin.on_stream_dock_event(event)
-        action.reset_mock()
-        return plugin
-
-    def test_declares_stream_dock_listener_contract(self) -> None:
-        self.assertIn(StreamDockListener, Plugin.__mro__)
-
-    @patch.object(ACTION_REGISTRY, "create")
-    def test_will_appear_initializes_created_action(self, create_action: Mock) -> None:
-        action = Mock()
-        create_action.return_value = action
-        stream_dock = Mock()
-        wave_link = Mock()
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=stream_dock,
-            wave_link=wave_link,
-        )
-        event = WillAppearEvent(
-            action="com.nekit678.wave-link.channel-control",
-            context="context",
-            device="device-uuid",
-            settings={"channelId": "microphone"},
-            coordinates=Coordinates(0, 0),
-            controller=Controller.KEYPAD,
-            is_in_multi_action=False,
-        )
-
-        plugin.on_stream_dock_event(event)
-
-        self.assertIs(plugin.actions["context"], action)
-        action.on_will_appear.assert_called_once_with(event)
-        stream_dock.set_listener.assert_called_once_with(plugin)
-
-    def test_connection_registration_uses_stream_dock_boundary(self) -> None:
-        stream_dock = Mock()
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=stream_dock,
-            wave_link=Mock(),
-        )
-
-        plugin.on_stream_dock_connected()
-
-        self.assertEqual(
-            stream_dock.send.call_args_list,
-            [
-                call(RegisterPluginCommand("registerPlugin", "plugin-uuid")),
-                call(GetGlobalSettingsCommand("plugin-uuid")),
-            ],
-        )
-
-    def test_dispatches_event_object_to_its_action(self) -> None:
-        action = Mock()
-        plugin = self.plugin_with_action(action)
-        event = KeyDownEvent(
-            action="action-uuid",
-            context="context",
-            device="device-uuid",
-            settings={},
-            coordinates=Coordinates(0, 0),
-            is_in_multi_action=False,
-        )
-
-        plugin.on_stream_dock_event(event)
-
-        action.on_key_down.assert_called_once_with(event)
-
-    def test_decodes_received_settings_before_dispatching_to_action(self) -> None:
-        action = Mock()
-        plugin = self.plugin_with_action(action)
-        event = DidReceiveSettingsEvent(
-            action="action-uuid",
-            context="context",
-            device="device-uuid",
-            settings={"channelId": "microphone"},
-            coordinates=Coordinates(0, 0),
-            is_in_multi_action=False,
-        )
-
-        plugin.on_stream_dock_event(event)
-
-        self.assertEqual(
-            action.method_calls,
-            [
-                call.update_settings_from_wire(event.settings),
-                call.on_did_receive_settings(event),
-            ],
-        )
-
-    def test_dispatches_touch_tap_to_its_action(self) -> None:
-        action = Mock()
-        plugin = self.plugin_with_action(action)
-        event = TouchTapEvent(
-            action="action-uuid",
-            context="context",
-            device="device-uuid",
-            settings={},
-            coordinates=Coordinates(0, 0),
-            is_in_multi_action=False,
-        )
-
-        plugin.on_stream_dock_event(event)
-
-        action.on_touch_tap.assert_called_once_with(event)
-
-    def test_dispatches_mirabox_title_event_to_its_action(self) -> None:
-        action = Mock()
-        plugin = self.plugin_with_action(action)
-        event = TitleParametersDidChangeEvent(
-            action="action-uuid",
-            context="context",
-            device="device-uuid",
-            settings={},
-            coordinates=Coordinates(0, 0),
-            title="Microphone",
-            title_parameters=TitleParameters(
-                font_family="Arial",
-                font_size=12,
-                font_style="Regular",
-                font_underline=False,
-                show_title=True,
-                alignment=TitleAlignment.BOTTOM,
-                color="#ffffff",
+        self.wave_link = service.return_value
+        self.wave_link.channels = (
+            ChannelState(
+                "microphone",
+                "Microphone",
+                False,
+                mixes=(ChannelMixState("monitor", "Monitor", 0.5, False),),
             ),
         )
+        with patch("wave_link_plugin.bootstrap.create_stream_dock_application", StreamDockHarness):
+            host = build_application(launch_arguments())
+        assert isinstance(host, StreamDockHarness)
+        self.host = self.enterContext(host)
+        self.key = {
+            "action": "com.nekit678.wave-link.channel-control",
+            "context": "context",
+            "device": "device-uuid",
+        }
+        self.payload: JsonObject = {
+            "settings": {"channelId": "microphone", "mixId": "monitor"},
+            "coordinates": {"column": 0, "row": 0},
+            "controller": "Keypad",
+            "isInMultiAction": False,
+        }
 
-        plugin.on_stream_dock_event(event)
-
-        self.assertEqual(action.title, "Microphone")
-        self.assertEqual(action.title_parameters, event.title_parameters)
-        action.on_title_parameters_did_change.assert_called_once_with(event)
-
-    def test_lifecycle_uses_injected_connections(self) -> None:
-        stream_dock = Mock()
-        wave_link = Mock()
-        plugin = Plugin(
-            launch_arguments=launch_arguments(),
-            stream_dock=stream_dock,
-            wave_link=wave_link,
+    def test_connection_registers_and_requests_global_settings(self) -> None:
+        self.host.assert_registration()
+        self.assertEqual(
+            self.host.messages[1], {"event": "getGlobalSettings", "context": "plugin-uuid"}
         )
 
-        plugin.run()
-        plugin.stop()
-        plugin.stop()
+    def test_will_appear_initializes_created_action(self) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.wait_for_events(1)
 
-        wave_link.start.assert_called_once_with()
-        stream_dock.run_forever.assert_called_once_with()
-        wave_link.stop.assert_called_once_with()
-        stream_dock.close.assert_called_once_with()
+        self.wave_link.add_channel_listener.assert_called_once()
+        self.wave_link.refresh_channels.assert_called_once_with()
+        self.host.assert_command("setState", context="context", payload={"state": 0})
+        self.host.assert_command("setImage", context="context")
+
+    def test_default_selection_preserves_unknown_settings(self) -> None:
+        self.payload["settings"] = {"custom": {"value": 42}}
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.wait_for_events(1)
+
+        self.host.assert_command(
+            "setSettings",
+            context="context",
+            payload={
+                "channelId": "microphone",
+                "mixId": "monitor",
+                "type": "mute",
+                "set": 1.0,
+                "fading": 0.0,
+                "adjust": 0.01,
+                "style": "static",
+                "custom": {"value": 42},
+            },
+        )
+
+    def test_dispatches_key_down_to_its_action(self) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.send_event("keyDown", **self.key, payload=self.payload)
+        self.host.wait_for_events(2)
+
+        self.wave_link.toggle_channel_mix_mute.assert_called_once_with("microphone", "monitor")
+
+    def test_decodes_received_settings_before_dispatching_to_action(self) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.payload["settings"] = {
+            "channelId": "microphone",
+            "mixId": "all",
+            "type": "set",
+            "set": 0.3,
+        }
+        self.host.send_event("didReceiveSettings", **self.key, payload=self.payload)
+        self.host.send_event("keyDown", **self.key, payload=self.payload)
+        self.host.wait_for_events(3)
+
+        self.wave_link.set_channel_level.assert_called_once_with("microphone", 0.3, 0.0)
+        self.assertEqual(self.wave_link.refresh_channels.call_count, 2)
+
+    def test_dispatches_touch_tap_to_its_action(self) -> None:
+        self.payload["controller"] = "SecondaryScreen"
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.send_event("touchTap", **self.key, payload=self.payload)
+        self.host.wait_for_events(2)
+
+        self.wave_link.toggle_channel_mix_mute.assert_called_once_with("microphone", "monitor")
+
+    def test_invalid_settings_leave_the_previous_selection_active(self) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.send_event(
+            "didReceiveSettings",
+            **self.key,
+            payload={**self.payload, "settings": {"mixId": "all", "set": "invalid"}},
+        )
+        self.host.send_event("keyDown", **self.key, payload=self.payload)
+        self.host.wait_for_events(3)
+
+        self.wave_link.refresh_channels.assert_called_once_with()
+        self.wave_link.toggle_channel_mix_mute.assert_called_once_with("microphone", "monitor")
+
+    @patch.object(ChannelControlAction, "on_title_parameters_did_change", autospec=True)
+    def test_dispatches_mirabox_title_event_to_its_action(self, callback: Mock) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.send_event(
+            "titleParametersDidChange",
+            **self.key,
+            payload={
+                **self.payload,
+                "title": "Microphone",
+                "titleParameters": {
+                    "fontFamily": "Arial",
+                    "fontSize": 12,
+                    "fontStyle": "Regular",
+                    "fontUnderline": False,
+                    "showTitle": True,
+                    "titleAlignment": "bottom",
+                    "titleColor": "#ffffff",
+                },
+            },
+        )
+        self.host.wait_for_events(2)
+
+        callback.assert_called_once()
+        action, event = callback.call_args.args
+        self.assertIsInstance(event, TitleParametersDidChangeEvent)
+        self.assertEqual(action.title, "Microphone")
+        self.assertEqual(action.title_parameters, event.title_parameters)
+        self.assertEqual(action.title_parameters.alignment, TitleAlignment.BOTTOM)
+
+    def test_shutdown_releases_actions_and_stops_shared_service_once(self) -> None:
+        self.host.send_event("willAppear", **self.key, payload=self.payload)
+        self.host.wait_for_events(1)
+        self.wave_link.start.assert_called_once_with()
+        listener = self.wave_link.add_channel_listener.call_args.args[0]
+
+        self.host.stop()
+        self.host.stop()
+
+        self.wave_link.remove_channel_listener.assert_called_once_with(listener)
+        self.wave_link.stop.assert_called_once_with()
+        outcome = self.host.application.shutdown_outcome
+        assert outcome is not None
+        self.assertTrue(outcome.successful)
 
 
 class PluginCompositionTests(unittest.TestCase):
-    @patch("wave_link_plugin.bootstrap.WaveLinkService")
-    @patch("wave_link_plugin.bootstrap.create_experimental_stream_dock_connection")
-    @patch("wave_link_plugin.bootstrap.Plugin")
-    def test_bootstrap_composes_concrete_adapters(
-        self,
-        plugin_factory: Mock,
-        stream_dock_factory: Mock,
-        wave_link_factory: Mock,
-    ) -> None:
-        arguments = launch_arguments()
+    @patch("wave_link_plugin.bootstrap.WaveLinkService", autospec=True)
+    def test_bootstrap_builds_an_unstarted_application(self, service: Mock) -> None:
+        application = build_application(launch_arguments())
+        self.addCleanup(application.stop)
 
-        plugin = build_application(arguments)
-
-        stream_dock_factory.assert_called_once_with(12345)
-        wave_link_factory.assert_called_once_with()
-        plugin_factory.assert_called_once_with(
-            launch_arguments=arguments,
-            stream_dock=stream_dock_factory.return_value,
-            wave_link=wave_link_factory.return_value,
-        )
-        self.assertIs(plugin, plugin_factory.return_value)
+        self.assertIsInstance(application, StreamDockApplication)
+        service.assert_called_once_with()
+        service.return_value.start.assert_not_called()
 
     @patch("wave_link_plugin.__main__.configure_logging")
     @patch("wave_link_plugin.__main__.build_application")

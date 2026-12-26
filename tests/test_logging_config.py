@@ -36,9 +36,9 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from unittest.mock import patch
 
-from mirabox_sdk import SetGlobalSettingsCommand, WebSocketStreamDockConnection
+from mirabox_sdk import SetGlobalSettingsCommand
+from mirabox_sdk.testing import FakeStreamDockSender
 from wave_link_plugin.logging_config import configure_logging
 
 application_directory = Path(sys.argv[1])
@@ -48,10 +48,9 @@ configure_logging()
 configure_logging()
 
 logging.getLogger("wave_link_plugin.test").info("application diagnostic")
-logging.getLogger("mirabox_sdk.connection").info("SDK diagnostic")
-with patch("mirabox_sdk.connection.websocket.WebSocketApp"):
-    connection = WebSocketStreamDockConnection(12345)
-    connection.send(SetGlobalSettingsCommand("plugin", {{"secret": "{_PAYLOAD_SECRET}"}}))
+logging.getLogger("mirabox_sdk").info("SDK diagnostic")
+sender = FakeStreamDockSender()
+sender.send(SetGlobalSettingsCommand("plugin", {{"secret": "{_PAYLOAD_SECRET}"}}))
 for logger_name in ("", "mirabox_sdk"):
     for handler in logging.getLogger(logger_name).handlers:
         handler.flush()
@@ -88,6 +87,7 @@ print(f"rotation={{file_handler.maxBytes}}:{{file_handler.backupCount}}")
             log = log_file.read_text(encoding="utf-8")
             self.assertIn(_PAYLOAD_SECRET, log)
             self.assertIn(_PAYLOAD_SECRET, result.stderr)
+            self.assertIn("direction=outbound event=setGlobalSettings", log)
             self.assertIn("logs may contain sensitive data", log)
 
 

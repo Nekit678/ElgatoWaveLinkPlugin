@@ -13,18 +13,18 @@ from mirabox_sdk import (
     DialRotateEvent,
     DidReceiveSettingsEvent,
     JsonCodecDecodeError,
-    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
     PropertyInspectorDidDisappearEvent,
     PropertyInspectorMessage,
     SendToPluginEvent,
-    StreamDockCommand,
     TouchTapEvent,
     WillAppearEvent,
     WillDisappearEvent,
 )
+from mirabox_sdk.testing import FakeStreamDockSender
 
+from wave_link_plugin.action_registry import ACTION_REGISTRY
 from wave_link_plugin.actions.channel_control import ChannelControlAction
 from wave_link_plugin.actions.channel_control_models import (
     CHANNEL_CONTROL_SETTINGS_CODEC,
@@ -49,14 +49,6 @@ def completed_future(result: Any = None, error: Exception | None = None) -> Futu
     else:
         future.set_exception(error)
     return future
-
-
-class FakeStreamDockSender:
-    def __init__(self) -> None:
-        self.messages: list[JsonObject] = []
-
-    def send(self, command: StreamDockCommand) -> None:
-        self.messages.append(command.to_wire())
 
 
 class FakeWaveLinkService:
@@ -284,12 +276,9 @@ class ChannelControlActionTests(unittest.TestCase):
         *,
         context: str = "context",
     ) -> ChannelControlAction:
-        return ChannelControlAction(
-            ACTION_UUID,
-            context,
-            CHANNEL_CONTROL_SETTINGS_CODEC.decode(settings or {}),
-            self.dependencies,
-        )
+        action = ACTION_REGISTRY.create(ACTION_UUID, context, settings or {}, self.dependencies)
+        assert isinstance(action, ChannelControlAction)
+        return action
 
     @staticmethod
     def will_appear_event(
@@ -768,7 +757,7 @@ class ChannelControlActionTests(unittest.TestCase):
                 device="device-uuid",
             )
         )
-        self.stream_dock.messages.clear()
+        previous_messages = self.stream_dock.messages
 
         music = self.channels[1]
         self.wave_link.publish(
@@ -785,7 +774,7 @@ class ChannelControlActionTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(self.stream_dock.messages, [])
+        self.assertEqual(self.stream_dock.messages, previous_messages)
 
     def test_property_inspector_updates_stop_after_it_disappears(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
@@ -804,7 +793,7 @@ class ChannelControlActionTests(unittest.TestCase):
                 device="device-uuid",
             )
         )
-        self.stream_dock.messages.clear()
+        previous_count = len(self.stream_dock.messages)
 
         microphone = self.channels[0]
         self.wave_link.publish(
@@ -831,10 +820,8 @@ class ChannelControlActionTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(self.messages("sendToPropertyInspector"), [])
-        self.assertEqual(len(self.messages("setState")), 1)
-        self.assertEqual(len(self.messages("setImage")), 1)
-        self.assertEqual(self.messages("setTitle"), [])
+        updates = self.stream_dock.messages[previous_count:]
+        self.assertCountEqual([message["event"] for message in updates], ["setState", "setImage"])
 
     def test_knob_receives_level_meter_and_volume_feedback(self) -> None:
         action = self.create_action({"channelId": "microphone", "mixId": "monitor"})
@@ -892,7 +879,7 @@ class ChannelControlActionTests(unittest.TestCase):
         self.assertIn('data-level-meter="true"', meter_image)
         self.assertNotIn('data-volume-slider="true"', meter_image)
 
-        self.stream_dock.messages.clear()
+        previous_images = len(self.messages("setImage"))
         volume_action = self.create_action(
             {
                 "channelId": "microphone",
@@ -901,6 +888,7 @@ class ChannelControlActionTests(unittest.TestCase):
             }
         )
         volume_action.on_will_appear(self.will_appear_event(Controller.KNOB))
+        self.assertGreater(len(self.messages("setImage")), previous_images)
         volume_image = self.rendered_image()
         self.assertNotIn('data-level-meter="true"', volume_image)
         self.assertIn('data-volume-slider="true"', volume_image)

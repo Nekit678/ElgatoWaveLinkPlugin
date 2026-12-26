@@ -84,11 +84,10 @@ def _render_output_display_image(
     )
 
 
-@register_action("com.nekit678.wave-link.output-level")
+@register_action("com.nekit678.wave-link.output-level", settings_codec=OUTPUT_LEVEL_SETTINGS_CODEC)
 class OutputLevelAction(LevelControlAction[OutputLevelSettings, OutputState, OutputState | None]):
     """Control and display one physical Wave Link output."""
 
-    settings_codec = OUTPUT_LEVEL_SETTINGS_CODEC
     _request_name = "getOutputs"
     _refresh_operation = "refresh Wave Link outputs"
     _logger = logger

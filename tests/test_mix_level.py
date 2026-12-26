@@ -11,14 +11,14 @@ from mirabox_sdk import (
     DialDownEvent,
     DialRotateEvent,
     JsonCodecDecodeError,
-    JsonObject,
     KeyDownEvent,
     PropertyInspectorDidAppearEvent,
-    StreamDockCommand,
     TouchTapEvent,
     WillAppearEvent,
 )
+from mirabox_sdk.testing import FakeStreamDockSender
 
+from wave_link_plugin.action_registry import ACTION_REGISTRY
 from wave_link_plugin.actions.mix_level import MixLevelAction
 from wave_link_plugin.actions.mix_level_models import (
     MIX_LEVEL_SETTINGS_CODEC,
@@ -39,14 +39,6 @@ def completed_future(result: Any = None, error: Exception | None = None) -> Futu
     else:
         future.set_exception(error)
     return future
-
-
-class FakeStreamDockSender:
-    def __init__(self) -> None:
-        self.messages: list[JsonObject] = []
-
-    def send(self, command: StreamDockCommand) -> None:
-        self.messages.append(command.to_wire())
 
 
 class FakeWaveLinkService:
@@ -171,12 +163,9 @@ class MixLevelActionTests(unittest.TestCase):
         self.dependencies = ActionDependencies(self.stream_dock, self.wave_link)  # type: ignore[arg-type]
 
     def create_action(self, settings: dict[str, Any] | None = None) -> MixLevelAction:
-        return MixLevelAction(
-            ACTION_UUID,
-            "context",
-            MIX_LEVEL_SETTINGS_CODEC.decode(settings or {}),
-            self.dependencies,
-        )
+        action = ACTION_REGISTRY.create(ACTION_UUID, "context", settings or {}, self.dependencies)
+        assert isinstance(action, MixLevelAction)
+        return action
 
     @staticmethod
     def will_appear_event(

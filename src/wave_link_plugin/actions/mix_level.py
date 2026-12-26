@@ -113,11 +113,10 @@ def _render_mix_display_image(
     )
 
 
-@register_action("com.nekit678.wave-link.mix-level")
+@register_action("com.nekit678.wave-link.mix-level", settings_codec=MIX_LEVEL_SETTINGS_CODEC)
 class MixLevelAction(LevelControlAction[MixLevelSettings, MixState, MixState | None]):
     """Control and display one Wave Link mix's master level."""
 
-    settings_codec = MIX_LEVEL_SETTINGS_CODEC
     _request_name = "getMixes"
     _refresh_operation = "refresh Wave Link mixes"
     _logger = logger
