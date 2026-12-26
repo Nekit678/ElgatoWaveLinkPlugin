@@ -39,7 +39,7 @@
 и выполните команды. Подставьте версию скачанного архива.
 
 ```powershell
-$zip = 'WaveLink-0.1.0-windows-x64.zip'
+$zip = 'WaveLink-0.1.1-windows-x64.zip'
 $expected = ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $zip -Algorithm SHA256).Hash -eq $expected
 ```

@@ -4,12 +4,11 @@ import asyncio
 import threading
 import unittest
 from typing import Any
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from wavelink_adapter import (
     Channel,
     ChannelMix,
-    ConnectionState,
     ImageInfo,
     LevelMeterChanged,
     MainOutput,
@@ -18,6 +17,9 @@ from wavelink_adapter import (
     Output,
     OutputDevice,
     OutputDevices,
+    SessionStatus,
+    StateSnapshot,
+    WaveLinkAdapter,
 )
 
 from wave_link_plugin.contracts import (
@@ -35,9 +37,9 @@ MICROPHONE_IMAGE = (
 MONITOR_IMAGE = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 
 
-class FakeWaveLinkClient:
+class FakeWaveLinkAPI:
     def __init__(self) -> None:
-        self.state = ConnectionState.DISCONNECTED
+        self.is_ready = False
         self.channels = [
             Channel(
                 id="microphone",
@@ -108,30 +110,21 @@ class FakeWaveLinkClient:
         self.output_level_calls: list[tuple[str, str, float]] = []
         self.meter_subscription_calls: list[tuple[str, str, bool, str | None]] = []
         self.meter_subscription_condition = threading.Condition()
-        self.connect_calls = 0
         self.get_channels_calls = 0
         self.get_mixes_calls = 0
         self.get_output_devices_calls = 0
         self.get_output_devices_failures = 0
-        self.close_calls = 0
+
+    @property
+    def snapshot(self) -> StateSnapshot:
+        return StateSnapshot(output_devices=tuple(self.output_devices))
 
     def on_typed(self, method: str, handler: Any) -> None:
         self.handlers.setdefault(method, []).append(handler)
 
-    def off_typed(self, method: str, handler: Any) -> bool:
-        handlers = self.handlers.get(method, [])
-        if handler not in handlers:
-            return False
-        handlers.remove(handler)
-        return True
-
-    async def connect(self) -> None:
-        self.connect_calls += 1
-        self.state = ConnectionState.CONNECTED
-
-    async def close(self) -> None:
-        self.close_calls += 1
-        self.state = ConnectionState.DISCONNECTED
+    async def wait_until_ready(self) -> SessionStatus:
+        self.is_ready = True
+        return SessionStatus("ready", connection_id=1)
 
     async def get_channels(self) -> list[Channel]:
         self.get_channels_calls += 1
@@ -235,17 +228,33 @@ class FakeWaveLinkClient:
             )
 
 
+class FakeWaveLinkAdapter:
+    def __init__(self) -> None:
+        self.api = FakeWaveLinkAPI()
+        self.start_calls = 0
+        self.stop_calls = 0
+
+    async def start(self) -> FakeWaveLinkAPI:
+        self.start_calls += 1
+        return self.api
+
+    async def stop(self) -> None:
+        self.stop_calls += 1
+        self.api.is_ready = False
+        self.api.handlers.clear()
+
+
 class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
     def test_declares_wave_link_contract(self) -> None:
         self.assertIn(WaveLinkPort, WaveLinkService.__mro__)
 
     async def asyncSetUp(self) -> None:
-        self.client = FakeWaveLinkClient()
-        self.service = WaveLinkService(
-            client_factory=lambda: self.client,  # type: ignore[arg-type]
-        )
-        self.client.state = ConnectionState.CONNECTED
-        self.service._client = self.client  # type: ignore[assignment]
+        adapter = FakeWaveLinkAdapter()
+        self.client = adapter.api
+        self.service = WaveLinkService(client_factory=Mock(return_value=adapter))
+        self.service._connection_lock = asyncio.Lock()
+        await self.service._start_adapter()
+        self.addAsyncCleanup(self.service._shutdown)
         self.service._connection_snapshot_ready = True
         self.service._output_snapshot_ready = True
         self.service._control_locks = {}
@@ -509,7 +518,9 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.level, 0.45)
 
     async def test_adjust_channel_mix_level_uses_fresh_state_and_clamps_result(self) -> None:
-        channel_mix = self.client.channels[0].mixes[0]
+        mixes = self.client.channels[0].mixes
+        assert mixes is not None
+        channel_mix = mixes[0]
         channel_mix.level = 0.98
 
         state = await self.service._adjust_channel_mix_level("microphone", "monitor", 0.1)
@@ -544,6 +555,16 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.service._on_mix_changed(Mix(id="monitor", name="Headphones"))
 
         self.assertEqual(self.service.channels[0].mixes[0].name, "Headphones")
+
+    def test_wave_cast_events_do_not_add_remote_targets_to_local_snapshots(self) -> None:
+        self.service._replace_snapshot(self.client.channels, self.client.mixes)
+        channels, mixes = self.service.channels, self.service.mixes
+
+        self.client.handlers["channelChanged"][0](Channel(id="remote:mic"))
+        self.client.handlers["mixChanged"][0](Mix(id="remote:monitor"))
+
+        self.assertEqual(self.service.channels, channels)
+        self.assertEqual(self.service.mixes, mixes)
 
     async def test_typed_collection_events_replace_channel_and_mix_state(self) -> None:
         await self.service._on_channels_changed(self.client.channels)
@@ -602,9 +623,10 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.client.output_devices[0].outputs[0].level = 0.25  # type: ignore[index]
-        self.service._on_output_device_changed(self.client.output_devices[0])
+        self.client.handlers["outputDeviceChanged"][0](OutputDevice(id="nvidia"))
 
         self.assertEqual(self.service.outputs[0].level, 0.25)
+        self.assertEqual(len(self.service.outputs), 3)
         self.assertEqual(snapshots[-1][0].level, 0.25)
         self.assertEqual(
             self.client.meter_subscription_calls,
@@ -614,6 +636,14 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ("output", "line-out", True, None),
             ],
         )
+
+    def test_single_output_event_does_not_replace_pending_full_refresh(self) -> None:
+        self.service._output_snapshot_ready = False
+        self.client.output_devices = self.client.output_devices[:1]
+
+        self.service._on_output_device_changed(self.client.output_devices[0])
+
+        self.assertFalse(self.service._output_snapshot_ready)
 
     async def test_refresh_subscribes_to_each_channel_and_mix_meter_once(self) -> None:
         self.service.add_channel_meter_listener(lambda _channel_id, _mix_id, _level: None)
@@ -804,14 +834,63 @@ class WaveLinkServiceAsyncTests(unittest.IsolatedAsyncioTestCase):
 
 class WaveLinkServiceLifecycleTests(unittest.TestCase):
     def test_default_adapter_delegates_reconnect_to_service(self) -> None:
-        client = WaveLinkService()._client_factory()
+        with patch("wave_link_plugin.wave_link.WaveLinkAdapter") as adapter:
+            WaveLinkService()._client_factory()
 
-        self.assertFalse(client.auto_reconnect)
+        adapter.assert_called_once_with(auto_reconnect=False)
+
+    def test_failed_initial_connection_is_stopped_and_retried_with_a_new_adapter(self) -> None:
+        failed = WaveLinkAdapter(addresses=lambda: [], auto_reconnect=False)
+        replacement = FakeWaveLinkAdapter()
+        factory = Mock(side_effect=[failed, replacement])
+        service = WaveLinkService(client_factory=factory, retry_delay=0.01)
+        ready = threading.Event()
+        service.add_channel_listener(lambda channels: ready.set() if channels else None)
+
+        with (
+            patch.object(failed, "stop", wraps=failed.stop) as stop,
+            self.assertLogs("wave_link_plugin.wave_link", level="WARNING"),
+        ):
+            service.start()
+            try:
+                self.assertTrue(ready.wait(timeout=2.0))
+                stop.assert_awaited_once()
+            finally:
+                service.stop()
+
+        self.assertEqual(factory.call_count, 2)
+        self.assertEqual(replacement.stop_calls, 1)
+
+    def test_shutdown_cancels_readiness_wait_before_any_rpc(self) -> None:
+        adapter = FakeWaveLinkAdapter()
+        service = WaveLinkService(client_factory=Mock(return_value=adapter))
+        waiting = threading.Event()
+
+        async def wait_until_ready() -> None:
+            waiting.set()
+            await asyncio.Event().wait()
+
+        with patch.object(adapter.api, "wait_until_ready", wait_until_ready):
+            service.start()
+            try:
+                self.assertTrue(waiting.wait(timeout=1.0))
+            finally:
+                service.stop()
+
+        self.assertEqual(adapter.start_calls, 1)
+        self.assertEqual(adapter.stop_calls, 1)
+        self.assertEqual(adapter.api.get_mixes_calls, 0)
+        self.assertEqual(adapter.api.get_channels_calls, 0)
+        self.assertEqual(adapter.api.get_output_devices_calls, 0)
 
     def test_background_service_refreshes_all_snapshots_after_reconnect(self) -> None:
-        client = FakeWaveLinkClient()
+        first = FakeWaveLinkAdapter()
+        second = FakeWaveLinkAdapter()
+        second.api.channels[0].level = 0.25
+        second.api.mixes[0].level = 0.2
+        second.api.output_devices[0].outputs[0].level = 0.3  # type: ignore[index]
         service = WaveLinkService(
-            client_factory=lambda: client,  # type: ignore[arg-type]
+            client_factory=Mock(side_effect=[first, second]),
             retry_delay=0.01,
         )
         initial_snapshot_ready = threading.Event()
@@ -843,30 +922,31 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
         service.start()
         try:
             self.assertTrue(initial_snapshot_ready.wait(timeout=1.0))
-            self.assertTrue(client.wait_for_meter_subscription_count(10))
-
-            client.channels[0].level = 0.25
-            client.mixes[0].level = 0.2
-            client.output_devices[0].outputs[0].level = 0.3  # type: ignore[index]
-            client.state = ConnectionState.DISCONNECTED
+            self.assertTrue(first.api.wait_for_meter_subscription_count(10))
+            first.api.is_ready = False
 
             self.assertTrue(channel_snapshot_updated.wait(timeout=1.0))
             self.assertTrue(mix_snapshot_updated.wait(timeout=1.0))
             self.assertTrue(output_snapshot_updated.wait(timeout=1.0))
-            self.assertTrue(client.wait_for_meter_subscription_count(20))
+            self.assertTrue(second.api.wait_for_meter_subscription_count(10))
         finally:
             service.stop()
 
-        self.assertGreaterEqual(client.connect_calls, 2)
-        self.assertGreaterEqual(client.get_channels_calls, 2)
-        self.assertGreaterEqual(client.get_mixes_calls, 2)
-        self.assertGreaterEqual(client.get_output_devices_calls, 2)
+        for adapter in (first, second):
+            self.assertEqual(adapter.start_calls, 1)
+            self.assertEqual(adapter.stop_calls, 1)
+            self.assertEqual(adapter.api.get_channels_calls, 1)
+            self.assertEqual(adapter.api.get_mixes_calls, 1)
+            self.assertEqual(adapter.api.get_output_devices_calls, 1)
+            self.assertEqual(len(adapter.api.meter_subscription_calls), 10)
+        self.assertEqual(first.api.meter_subscription_calls, second.api.meter_subscription_calls)
 
     def test_background_service_retries_transient_output_refresh_failure(self) -> None:
-        client = FakeWaveLinkClient()
+        adapter = FakeWaveLinkAdapter()
+        client = adapter.api
         client.get_output_devices_failures = 1
         service = WaveLinkService(
-            client_factory=lambda: client,  # type: ignore[arg-type]
+            client_factory=Mock(return_value=adapter),
             retry_delay=0.01,
         )
         output_snapshot_ready = threading.Event()
@@ -880,13 +960,13 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
         finally:
             service.stop()
 
-        self.assertEqual(client.connect_calls, 1)
+        self.assertEqual(adapter.start_calls, 1)
         self.assertGreaterEqual(client.get_output_devices_calls, 2)
 
     def test_background_service_connects_refreshes_and_closes(self) -> None:
-        client = FakeWaveLinkClient()
+        adapter = FakeWaveLinkAdapter()
         service = WaveLinkService(
-            client_factory=lambda: client,  # type: ignore[arg-type]
+            client_factory=Mock(return_value=adapter),
             retry_delay=0.01,
         )
 
@@ -909,13 +989,14 @@ class WaveLinkServiceLifecycleTests(unittest.TestCase):
             ),
         )
         self.assertEqual(channels[0].level, 0.8)
-        self.assertEqual(client.meter_subscription_calls, [])
-        self.assertEqual(client.close_calls, 1)
+        self.assertEqual(adapter.api.meter_subscription_calls, [])
+        self.assertEqual(adapter.stop_calls, 1)
 
     def test_meter_listener_lifecycle_controls_background_subscriptions(self) -> None:
-        client = FakeWaveLinkClient()
+        adapter = FakeWaveLinkAdapter()
+        client = adapter.api
         service = WaveLinkService(
-            client_factory=lambda: client,  # type: ignore[arg-type]
+            client_factory=Mock(return_value=adapter),
             retry_delay=0.01,
         )
 

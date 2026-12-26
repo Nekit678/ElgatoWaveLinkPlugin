@@ -8,19 +8,19 @@ from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from math import ceil, isfinite
-from typing import Any, TypeGuard, TypeVar
+from typing import Any, TypeVar
 
 from wavelink_adapter import (
     Channel,
     ChannelMix,
-    ConnectionState,
     LevelMeterChanged,
+    MeterEntry,
     Mix,
     Output,
     OutputDevice,
     OutputDevices,
-    WaveLinkClient,
-    WaveLinkEvent,
+    WaveLinkAdapter,
+    WaveLinkAPI,
 )
 
 from .contracts import (
@@ -45,13 +45,9 @@ _ControlTarget = tuple[str, ...]
 _FADE_INTERVAL_SECONDS = 0.1
 
 
-def _create_wave_link_client() -> WaveLinkClient:
+def _create_wave_link_adapter() -> WaveLinkAdapter:
     # The service owns reconnects so every new session is followed by a full refresh.
-    return WaveLinkClient(auto_reconnect=False)
-
-
-def _is_list_of(value: object, item_type: type[_T]) -> TypeGuard[list[_T]]:
-    return isinstance(value, list) and all(isinstance(item, item_type) for item in value)
+    return WaveLinkAdapter(auto_reconnect=False)
 
 
 def _number_in_range(value: float, name: str, minimum: float, maximum: float) -> float:
@@ -66,17 +62,17 @@ def _number_in_range(value: float, name: str, minimum: float, maximum: float) ->
 
 
 class WaveLinkService(WaveLinkPort):
-    """Runs one asynchronous Wave Link client for the plugin lifetime."""
+    """Run Wave Link sessions on a dedicated event loop for the plugin lifetime."""
 
     def __init__(
         self,
         *,
-        client_factory: Callable[[], WaveLinkClient] = _create_wave_link_client,
+        client_factory: Callable[[], WaveLinkAdapter] = _create_wave_link_adapter,
         retry_delay: float = 2.0,
     ) -> None:
         self._client_factory = client_factory
         self._retry_delay = retry_delay
-        self._client: WaveLinkClient | None = None
+        self._adapter: WaveLinkAdapter | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._connection_task: asyncio.Task[None] | None = None
@@ -99,6 +95,10 @@ class WaveLinkService(WaveLinkPort):
         self._output_listeners: set[OutputListener] = set()
         self._output_meter_listeners: set[OutputMeterListener] = set()
         self._meter_subscriptions = MeterSubscriptionManager()
+
+    @property
+    def _client(self) -> WaveLinkAPI | None:
+        return self._adapter.api if self._adapter is not None else None
 
     @property
     def channels(self) -> tuple[ChannelState, ...]:
@@ -160,7 +160,7 @@ class WaveLinkService(WaveLinkPort):
         with self._state_lock:
             self._thread = None
             self._loop = None
-            self._client = None
+            self._adapter = None
             self._connection_lock = None
             self._connection_snapshot_ready = False
             self._output_snapshot_ready = False
@@ -417,18 +417,9 @@ class WaveLinkService(WaveLinkPort):
     def _run(self) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        client = self._client_factory()
-        client.on_typed("channelsChanged", self._on_channels_changed)
-        client.on_typed("channelChanged", self._on_channel_changed)
-        client.on_typed("mixesChanged", self._on_mixes_changed)
-        client.on_typed("mixChanged", self._on_mix_changed)
-        client.on_typed("outputDevicesChanged", self._on_output_devices_changed)
-        client.on_typed("outputDeviceChanged", self._on_output_device_changed)
-        client.on_typed("levelMeterChanged", self._on_level_meter_changed)
 
         with self._state_lock:
             self._loop = loop
-            self._client = client
             self._connection_lock = asyncio.Lock()
             self._connection_snapshot_ready = False
             self._output_snapshot_ready = False
@@ -456,14 +447,9 @@ class WaveLinkService(WaveLinkPort):
             try:
                 client = await self._ensure_connected()
                 logger.info("Connected to Elgato Wave Link")
-                while (
-                    not self._stop_requested.is_set() and client.state is ConnectionState.CONNECTED
-                ):
+                while not self._stop_requested.is_set() and client.is_ready:
                     await asyncio.sleep(self._retry_delay)
-                    if (
-                        client.state is ConnectionState.CONNECTED
-                        and not self._output_snapshot_ready
-                    ):
+                    if client.is_ready and not self._output_snapshot_ready:
                         await self._try_refresh_outputs(client)
             except asyncio.CancelledError:
                 raise
@@ -475,31 +461,44 @@ class WaveLinkService(WaveLinkPort):
                 )
                 await asyncio.sleep(self._retry_delay)
 
-    async def _ensure_connected(self) -> WaveLinkClient:
-        client = self._client
-        if client is None:
-            raise RuntimeError("Wave Link client is not initialized")
-
+    async def _ensure_connected(self) -> WaveLinkAPI:
         connection_lock = self._connection_lock
         if connection_lock is None:
-            connection_lock = asyncio.Lock()
-            self._connection_lock = connection_lock
+            raise RuntimeError("Wave Link service is not initialized")
         async with connection_lock:
-            if client.state is not ConnectionState.CONNECTED:
-                self._connection_snapshot_ready = False
-                self._output_snapshot_ready = False
-                self._meter_subscriptions.reset_session()
-                await client.connect()
+            client = self._client
+            if client is None or not client.is_ready:
+                await self._stop_adapter()
+                client = await self._start_adapter()
             if not self._connection_snapshot_ready:
                 await self._refresh_connection_snapshot(client)
                 self._connection_snapshot_ready = True
         return client
 
-    async def _refresh_connection_snapshot(self, client: WaveLinkClient) -> None:
+    async def _start_adapter(self) -> WaveLinkAPI:
+        adapter = self._client_factory()
+        self._adapter = adapter
+        client = adapter.api
+        try:
+            client.on_typed("channelsChanged", self._on_channels_changed)
+            client.on_typed("channelChanged", self._on_channel_changed)
+            client.on_typed("mixesChanged", self._on_mixes_changed)
+            client.on_typed("mixChanged", self._on_mix_changed)
+            client.on_typed("outputDevicesChanged", self._on_output_devices_changed)
+            client.on_typed("outputDeviceChanged", self._on_output_device_changed)
+            client.on_typed("levelMeterChanged", self._on_level_meter_changed)
+            await adapter.start()
+            await client.wait_until_ready()
+        except BaseException:
+            await self._stop_adapter()
+            raise
+        return client
+
+    async def _refresh_connection_snapshot(self, client: WaveLinkAPI) -> None:
         await self._refresh_channels_from(client)
         await self._try_refresh_outputs(client)
 
-    async def _try_refresh_outputs(self, client: WaveLinkClient) -> None:
+    async def _try_refresh_outputs(self, client: WaveLinkAPI) -> None:
         try:
             await self._refresh_outputs_from(client)
         except asyncio.CancelledError:
@@ -513,7 +512,7 @@ class WaveLinkService(WaveLinkPort):
 
     async def _refresh_channels_from(
         self,
-        client: WaveLinkClient,
+        client: WaveLinkAPI,
     ) -> tuple[ChannelState, ...]:
         mixes = await client.get_mixes()
         channels = await client.get_channels()
@@ -534,7 +533,7 @@ class WaveLinkService(WaveLinkPort):
 
     async def _refresh_outputs_from(
         self,
-        client: WaveLinkClient,
+        client: WaveLinkAPI,
     ) -> tuple[OutputState, ...]:
         output_devices = await client.get_output_devices()
         outputs = self._replace_outputs(output_devices.output_devices)
@@ -544,7 +543,7 @@ class WaveLinkService(WaveLinkPort):
 
     async def _sync_current_meter_subscriptions(self, meter_kind: MeterKind) -> None:
         client = self._client
-        if client is None or client.state is not ConnectionState.CONNECTED:
+        if client is None or not client.is_ready:
             return
         if meter_kind == "channel":
             await self._meter_subscriptions.sync_channels(client, self.channels)
@@ -629,7 +628,7 @@ class WaveLinkService(WaveLinkPort):
             self._update_mix(state)
             return state
 
-    async def _current_mix(self, mix_id: str) -> tuple[WaveLinkClient, MixState]:
+    async def _current_mix(self, mix_id: str) -> tuple[WaveLinkAPI, MixState]:
         client = await self._ensure_connected()
         mixes = self._replace_mixes(await client.get_mixes())
         mix = next((item for item in mixes if item.id == mix_id), None)
@@ -697,7 +696,7 @@ class WaveLinkService(WaveLinkPort):
         self,
         device_id: str,
         output_id: str,
-    ) -> tuple[WaveLinkClient, OutputState]:
+    ) -> tuple[WaveLinkAPI, OutputState]:
         client = await self._ensure_connected()
         output_devices = await client.get_output_devices()
         outputs = self._replace_outputs(output_devices.output_devices)
@@ -772,7 +771,7 @@ class WaveLinkService(WaveLinkPort):
     async def _current_channel(
         self,
         channel_id: str,
-    ) -> tuple[WaveLinkClient, ChannelState]:
+    ) -> tuple[WaveLinkAPI, ChannelState]:
         client = await self._ensure_connected()
         mixes = await client.get_mixes()
         channels = await client.get_channels()
@@ -861,7 +860,7 @@ class WaveLinkService(WaveLinkPort):
         self,
         channel_id: str,
         mix_id: str,
-    ) -> tuple[WaveLinkClient, ChannelMixState]:
+    ) -> tuple[WaveLinkAPI, ChannelMixState]:
         client = await self._ensure_connected()
         mixes = await client.get_mixes()
         channels = await client.get_channels()
@@ -887,67 +886,57 @@ class WaveLinkService(WaveLinkPort):
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+        await self._stop_adapter()
+
+    async def _stop_adapter(self) -> None:
+        adapter = self._adapter
+        self._adapter = None
+        self._connection_snapshot_ready = False
+        self._output_snapshot_ready = False
+        self._meter_subscriptions.reset_session()
+        if adapter is not None:
+            await adapter.stop()
+
+    async def _on_channels_changed(self, event: list[Channel]) -> None:
+        channels = self._replace_channels(event)
         client = self._client
         if client is not None:
-            client.off_typed("channelsChanged", self._on_channels_changed)
-            client.off_typed("channelChanged", self._on_channel_changed)
-            client.off_typed("mixesChanged", self._on_mixes_changed)
-            client.off_typed("mixChanged", self._on_mix_changed)
-            client.off_typed("outputDevicesChanged", self._on_output_devices_changed)
-            client.off_typed("outputDeviceChanged", self._on_output_device_changed)
-            client.off_typed("levelMeterChanged", self._on_level_meter_changed)
-            await client.close()
-        self._meter_subscriptions.reset_session()
+            await self._meter_subscriptions.sync_channels(client, channels)
 
-    async def _on_channels_changed(self, event: WaveLinkEvent) -> None:
-        if _is_list_of(event, Channel):
-            channels = self._replace_channels(event)
-            client = self._client
-            if client is not None:
-                await self._meter_subscriptions.sync_channels(client, channels)
-
-    def _on_channel_changed(self, event: WaveLinkEvent) -> None:
-        if not isinstance(event, Channel):
+    def _on_channel_changed(self, event: Channel) -> None:
+        if event.id.startswith("remote:"):
             return
         with self._state_lock:
             mixes = dict(self._mixes)
         self._update_channel(self._channel_state(event, mixes))
 
-    async def _on_mixes_changed(self, event: WaveLinkEvent) -> None:
-        if _is_list_of(event, Mix):
-            mixes = self._replace_mixes(event)
-            client = self._client
-            if client is not None:
-                await self._meter_subscriptions.sync_mixes(client, mixes)
+    async def _on_mixes_changed(self, event: list[Mix]) -> None:
+        mixes = self._replace_mixes(event)
+        client = self._client
+        if client is not None:
+            await self._meter_subscriptions.sync_mixes(client, mixes)
 
-    def _on_mix_changed(self, event: WaveLinkEvent) -> None:
-        if not isinstance(event, Mix):
+    def _on_mix_changed(self, event: Mix) -> None:
+        if event.id.startswith("remote:"):
             return
         with self._state_lock:
             mixes = dict(self._mixes)
         mixes[event.id] = event
         self._replace_mixes(list(mixes.values()))
 
-    async def _on_output_devices_changed(self, event: WaveLinkEvent) -> None:
-        if not isinstance(event, OutputDevices):
-            return
+    async def _on_output_devices_changed(self, event: OutputDevices) -> None:
         outputs = self._replace_outputs(event.output_devices)
         self._output_snapshot_ready = True
         client = self._client
         if client is not None:
             await self._meter_subscriptions.sync_outputs(client, outputs)
 
-    def _on_output_device_changed(self, event: WaveLinkEvent) -> None:
-        if not isinstance(event, OutputDevice):
-            return
+    def _on_output_device_changed(self, event: OutputDevice) -> None:
         client = self._client
         if client is not None:
-            self._replace_outputs(list(client.output_devices))
-            self._output_snapshot_ready = True
+            self._replace_outputs(list(client.snapshot.output_devices))
 
-    def _on_level_meter_changed(self, event: WaveLinkEvent) -> None:
-        if not isinstance(event, LevelMeterChanged):
-            return
+    def _on_level_meter_changed(self, event: LevelMeterChanged) -> None:
         for meter in event.channels or ():
             self._notify_meter_listeners(
                 meter.id,
@@ -966,7 +955,7 @@ class WaveLinkService(WaveLinkPort):
             )
 
     @staticmethod
-    def _normalized_meter_level(meter: Any) -> float:
+    def _normalized_meter_level(meter: MeterEntry) -> float:
         samples = (
             sample
             for sample in (
@@ -1137,6 +1126,7 @@ class WaveLinkService(WaveLinkPort):
         output: Output,
         output_count: int,
     ) -> OutputState:
+        assert output.level is not None
         device_name = device.name or device.id
         output_name = output.name or output.id
         name = device_name if output_count == 1 else f"{device_name} — {output_name}"

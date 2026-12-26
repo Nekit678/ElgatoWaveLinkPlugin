@@ -38,7 +38,7 @@ Download the matching `.zip.sha256` file. Open PowerShell in the folder containi
 files and run the following commands, adjusting the version for your download.
 
 ```powershell
-$zip = 'WaveLink-0.1.0-windows-x64.zip'
+$zip = 'WaveLink-0.1.1-windows-x64.zip'
 $expected = ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
 (Get-FileHash $zip -Algorithm SHA256).Hash -eq $expected
 ```

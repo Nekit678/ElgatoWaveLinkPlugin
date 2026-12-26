@@ -6,7 +6,7 @@ import logging
 import threading
 from typing import Literal
 
-from wavelink_adapter import WaveLinkClient
+from wavelink_adapter import WaveLinkAPI
 
 from .contracts import ChannelState, MixState, OutputState
 
@@ -42,7 +42,7 @@ class MeterSubscriptionManager:
 
     async def sync_channels(
         self,
-        client: WaveLinkClient,
+        client: WaveLinkAPI,
         channels: tuple[ChannelState, ...],
     ) -> None:
         with self._lock:
@@ -96,7 +96,7 @@ class MeterSubscriptionManager:
 
     async def sync_mixes(
         self,
-        client: WaveLinkClient,
+        client: WaveLinkAPI,
         mixes: tuple[MixState, ...],
     ) -> None:
         with self._lock:
@@ -132,7 +132,7 @@ class MeterSubscriptionManager:
 
     async def sync_outputs(
         self,
-        client: WaveLinkClient,
+        client: WaveLinkAPI,
         outputs: tuple[OutputState, ...],
     ) -> None:
         with self._lock:

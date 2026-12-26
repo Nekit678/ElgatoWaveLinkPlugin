@@ -42,7 +42,7 @@ PyInstaller собирает приложение для текущей сист
 ```powershell
 python -m PyInstaller --clean --noconfirm build.spec
 python scripts/package_release.py --executable dist/WaveLinkPlugin.exe --output-directory release
-Expand-Archive release\WaveLink-0.1.0-windows-x64.zip -DestinationPath build\check -Force
+Expand-Archive release\WaveLink-0.1.1-windows-x64.zip -DestinationPath build\check -Force
 mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
 ```
 
@@ -75,8 +75,12 @@ SDK управляет WebSocket-соединением, регистрацие�
 - `actions/` содержит реализации действий. При импорте пакета декораторы
   `@register_action(..., settings_codec=...)` связывают UUID из манифеста
   с классами и кодеками настроек в `ACTION_REGISTRY`.
-- `wave_link.py` изолирует `wavelink-adapter`, фоновый цикл событий и состояние
-  каналов, миксов и физических выходов.
+- `wave_link.py` работает с [`wavelink-adapter` 0.2.0](https://github.com/Nekit678/WaveLinkAdapter/tree/v0.2.0)
+  в фоновом цикле событий. Для каждой попытки подключения `WaveLinkService`
+  создаёт `WaveLinkAdapter(auto_reconnect=False)`. После `start()` сервис ждёт
+  `api.wait_until_ready()`, запрашивает каналы, миксы и физические выходы через
+  `WaveLinkAPI` и подписывается на нужные индикаторы. При разрыве связи сервис
+  останавливает адаптер и повторяет эти шаги с новым экземпляром.
 
 В тестах создавайте действия через `ACTION_REGISTRY.create()`, чтобы применялся
 кодек зарегистрированного UUID. Для проверки команд используется
@@ -148,11 +152,11 @@ pull request. Артефакты GitHub Actions хранятся 14 дней.
    `src/wave_link_plugin/__init__.py`. Обновите примеры с номером версии.
 2. Добавьте двуязычное описание в `docs/releases/v<версия>.md`.
    Проверьте собранный плагин и дождитесь успешного CI на нужном коммите в `main`.
-3. Создайте и отправьте тег для этой версии. Для первого релиза используется тег `v0.1.0`.
+3. Создайте и отправьте тег для этой версии. В примере ниже используется `v0.1.1`.
 
 ```powershell
-git tag -a v0.1.0 -m "Wave Link for Stream Dock v0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "Wave Link for Stream Dock v0.1.1"
+git push origin v0.1.1
 ```
 
 Workflow Release сверяет тег с версией проекта, собирает и проверяет плагин,
