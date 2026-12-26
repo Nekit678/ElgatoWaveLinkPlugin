@@ -42,7 +42,7 @@ PyInstaller собирает приложение для текущей сист
 ```powershell
 python -m PyInstaller --clean --noconfirm build.spec
 python scripts/package_release.py --executable dist/WaveLinkPlugin.exe --output-directory release
-Expand-Archive release\WaveLink-0.1.1-windows-x64.zip -DestinationPath build\check -Force
+Expand-Archive release\WaveLink-0.1.2-windows-x64.zip -DestinationPath build\check -Force
 mirabox-sdk validate-plugin build/check/com.nekit678.wave-link.sdPlugin --registry wave_link_plugin.bootstrap:ACTION_REGISTRY
 ```
 
@@ -163,11 +163,11 @@ pull request. Артефакты GitHub Actions хранятся 14 дней.
    `src/wave_link_plugin/__init__.py`. Обновите примеры с номером версии.
 2. Добавьте двуязычное описание в `docs/releases/v<версия>.md`.
    Проверьте собранный плагин и дождитесь успешного CI на нужном коммите в `main`.
-3. Создайте и отправьте тег для этой версии. В примере ниже используется `v0.1.1`.
+3. Создайте и отправьте тег для этой версии. В примере ниже используется `v0.1.2`.
 
 ```powershell
-git tag -a v0.1.1 -m "Wave Link for Stream Dock v0.1.1"
-git push origin v0.1.1
+git tag -a v0.1.2 -m "Wave Link for Stream Dock v0.1.2"
+git push origin v0.1.2
 ```
 
 Workflow Release сверяет тег с версией проекта, собирает и проверяет плагин,
